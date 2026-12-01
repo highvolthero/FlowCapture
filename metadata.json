@@ -1,0 +1,6 @@
+{
+  "name": "FlowCapture",
+  "description": "Private Chrome extension and workspace for recording browser workflows, annotating screenshots, and exporting step-by-step documentation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
