@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deduplicateScreenshots: true,
   autoRedactSensitive: true,
   autoBlurSensitiveFields: true,
-  screenshotQuality: 0.85,
+  screenshotQuality: 0.75,
   defaultExportFormat: 'pdf',
 };
 

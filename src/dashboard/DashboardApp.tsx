@@ -262,6 +262,40 @@ export function DashboardApp() {
             />
           ) : (
             <div className="space-y-6 max-w-6xl">
+              {!inExtension && (
+                <div className="rounded-xl border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-sm text-foreground">
+                    <span className="font-medium">Chrome Extension ready:</span>{' '}
+                    <span className="text-muted-foreground">
+                      Download and unzip the built extension package, then load that unzipped folder in{' '}
+                      <code className="font-mono text-xs bg-secondary px-1.5 py-0.5 rounded">
+                        chrome://extensions
+                      </code>
+                      .
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button variant="outline" size="sm" onClick={() => setInstallModalOpen(true)}>
+                      Setup Guide
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const a = document.createElement('a');
+                        a.href = './flowcapture-extension.zip';
+                        a.download = 'flowcapture-extension.zip';
+                        a.click();
+                        toast.success(
+                          'Downloading flowcapture-extension.zip — unzip it and select the unzipped folder in chrome://extensions.'
+                        );
+                      }}
+                    >
+                      Download Extension (.zip)
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <h2 className="text-2xl font-bold tracking-tight text-foreground">

@@ -34,7 +34,7 @@ export function ExtensionPopupView({
   onOpenSettings,
   onOpenInstallHelp,
 }: ExtensionPopupViewProps) {
-  const {guides, loading} = useGuides();
+  const {guides, loading} = useGuides(false);
   const {session, formattedTime} = useRecorderSession();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

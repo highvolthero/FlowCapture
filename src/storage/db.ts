@@ -3,8 +3,15 @@ import {generateAutoGuideTitle} from '../utils/instructionGenerator';
 import {getWebsiteLabel} from '../utils/url';
 
 const DB_NAME = 'flowcapture_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_GUIDES = 'guides';
+const STORE_SCREENSHOTS = 'screenshots';
+
+interface ScreenshotRecord {
+  stepId: string;
+  guideId: string;
+  dataUrl: string;
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,6 +22,10 @@ function openDatabase(): Promise<IDBDatabase> {
         const store = db.createObjectStore(STORE_GUIDES, {keyPath: 'id'});
         store.createIndex('updatedAt', 'updatedAt', {unique: false});
         store.createIndex('createdAt', 'createdAt', {unique: false});
+      }
+      if (!db.objectStoreNames.contains(STORE_SCREENSHOTS)) {
+        const shots = db.createObjectStore(STORE_SCREENSHOTS, {keyPath: 'stepId'});
+        shots.createIndex('guideId', 'guideId', {unique: false});
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -33,29 +44,90 @@ function normalizeSteps(steps: Step[], guideId: string): Step[] {
     }));
 }
 
-export async function getAllGuides(): Promise<Guide[]> {
+function stripScreenshotsFromGuide(guide: Guide): {
+  lightweightGuide: Guide;
+  screenshotRecords: ScreenshotRecord[];
+} {
+  const screenshotRecords: ScreenshotRecord[] = [];
+  const lightweightSteps = guide.steps.map((step) => {
+    if (step.screenshot) {
+      screenshotRecords.push({
+        stepId: step.id,
+        guideId: guide.id,
+        dataUrl: step.screenshot,
+      });
+    }
+    return {
+      ...step,
+      screenshot: undefined,
+    };
+  });
+  return {
+    lightweightGuide: {...guide, steps: lightweightSteps},
+    screenshotRecords,
+  };
+}
+
+function hydrateGuide(guide: Guide, shotMap: Map<string, string>): Guide {
+  return {
+    ...guide,
+    steps: (guide.steps || []).map((step) => ({
+      ...step,
+      screenshot: step.screenshot || shotMap.get(step.id),
+    })),
+  };
+}
+
+export async function getAllGuides(options: {includeScreenshots?: boolean} = {}): Promise<Guide[]> {
+  const includeScreenshots = options.includeScreenshots ?? true;
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_GUIDES, 'readonly');
-    const store = tx.objectStore(STORE_GUIDES);
-    const req = store.getAll();
-    req.onsuccess = () => {
-      const guides = (req.result as Guide[]) || [];
-      guides.sort((a, b) => b.updatedAt - a.updatedAt);
-      resolve(guides);
+    const stores = includeScreenshots ? [STORE_GUIDES, STORE_SCREENSHOTS] : [STORE_GUIDES];
+    const tx = db.transaction(stores, 'readonly');
+    const guidesReq = tx.objectStore(STORE_GUIDES).getAll();
+    const shotsReq = includeScreenshots ? tx.objectStore(STORE_SCREENSHOTS).getAll() : null;
+
+    tx.oncomplete = () => {
+      const guides = (guidesReq.result as Guide[]) || [];
+      if (!includeScreenshots || !shotsReq) {
+        guides.sort((a, b) => b.updatedAt - a.updatedAt);
+        resolve(guides);
+        return;
+      }
+      const shots = (shotsReq.result as ScreenshotRecord[]) || [];
+      const shotMap = new Map<string, string>();
+      for (const rec of shots) {
+        shotMap.set(rec.stepId, rec.dataUrl);
+      }
+      const hydrated = guides.map((g) => hydrateGuide(g, shotMap));
+      hydrated.sort((a, b) => b.updatedAt - a.updatedAt);
+      resolve(hydrated);
     };
-    req.onerror = () => reject(req.error ?? new Error('Failed to load guides'));
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to load guides'));
   });
 }
 
 export async function getGuide(id: string): Promise<Guide | undefined> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_GUIDES, 'readonly');
-    const store = tx.objectStore(STORE_GUIDES);
-    const req = store.get(id);
-    req.onsuccess = () => resolve(req.result as Guide | undefined);
-    req.onerror = () => reject(req.error ?? new Error('Failed to load guide'));
+    const tx = db.transaction([STORE_GUIDES, STORE_SCREENSHOTS], 'readonly');
+    const guideReq = tx.objectStore(STORE_GUIDES).get(id);
+    const shotsReq = tx.objectStore(STORE_SCREENSHOTS).index('guideId').getAll(id);
+
+    tx.oncomplete = () => {
+      const guide = guideReq.result as Guide | undefined;
+      if (!guide) {
+        resolve(undefined);
+        return;
+      }
+      const shots = (shotsReq.result as ScreenshotRecord[]) || [];
+      const shotMap = new Map<string, string>();
+      for (const rec of shots) {
+        shotMap.set(rec.stepId, rec.dataUrl);
+      }
+      resolve(hydrateGuide(guide, shotMap));
+    };
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to load guide'));
   });
 }
 
@@ -66,16 +138,35 @@ export async function saveGuide(guide: Guide): Promise<Guide> {
     updatedAt: Date.now(),
     steps: normalizeSteps(guide.steps, guide.id),
   };
+  const {lightweightGuide, screenshotRecords} = stripScreenshotsFromGuide(normalized);
+
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_GUIDES, 'readwrite');
-    const store = tx.objectStore(STORE_GUIDES);
-    const req = store.put(normalized);
-    req.onsuccess = () => resolve(normalized);
-    req.onerror = () => reject(req.error ?? new Error('Failed to save guide'));
+    const tx = db.transaction([STORE_GUIDES, STORE_SCREENSHOTS], 'readwrite');
+    tx.objectStore(STORE_GUIDES).put(lightweightGuide);
+
+    const shotsStore = tx.objectStore(STORE_SCREENSHOTS);
+    const existingShotsReq = shotsStore.index('guideId').getAllKeys(guide.id);
+    existingShotsReq.onsuccess = () => {
+      const keepIds = new Set(screenshotRecords.map((r) => r.stepId));
+      const existingKeys = (existingShotsReq.result as string[]) || [];
+      for (const key of existingKeys) {
+        if (!keepIds.has(key)) {
+          shotsStore.delete(key);
+        }
+      }
+      for (const rec of screenshotRecords) {
+        shotsStore.put(rec);
+      }
+    };
+
+    tx.oncomplete = () => resolve(normalized);
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to save guide'));
   });
 }
 
-export async function createEmptyGuide(params?: Partial<Pick<Guide, 'title' | 'description' | 'website'>>): Promise<Guide> {
+export async function createEmptyGuide(
+  params?: Partial<Pick<Guide, 'title' | 'description' | 'website'>>
+): Promise<Guide> {
   const now = Date.now();
   const guide: Guide = {
     id: crypto.randomUUID(),
@@ -93,11 +184,17 @@ export async function createEmptyGuide(params?: Partial<Pick<Guide, 'title' | 'd
 export async function deleteGuide(id: string): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_GUIDES, 'readwrite');
-    const store = tx.objectStore(STORE_GUIDES);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to delete guide'));
+    const tx = db.transaction([STORE_GUIDES, STORE_SCREENSHOTS], 'readwrite');
+    tx.objectStore(STORE_GUIDES).delete(id);
+    const shotsStore = tx.objectStore(STORE_SCREENSHOTS);
+    const keysReq = shotsStore.index('guideId').getAllKeys(id);
+    keysReq.onsuccess = () => {
+      for (const key of (keysReq.result as string[]) || []) {
+        shotsStore.delete(key);
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete guide'));
   });
 }
 
@@ -140,61 +237,92 @@ export async function toggleFavouriteGuide(id: string): Promise<Guide | undefine
   });
 }
 
+/**
+ * Fast O(1) incremental step append during live recording:
+ * reads/writes ONLY the lightweight guide metadata + single step screenshot.
+ */
 export async function appendOrCoalesceStep(
   guideId: string,
   newStep: Step,
   options: {coalesceGroupKey?: string} = {}
 ): Promise<Guide | undefined> {
-  const existing = await getGuide(guideId);
-  if (!existing) {
-    return undefined;
-  }
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_GUIDES, STORE_SCREENSHOTS], 'readwrite');
+    const guidesStore = tx.objectStore(STORE_GUIDES);
+    const shotsStore = tx.objectStore(STORE_SCREENSHOTS);
+    const guideReq = guidesStore.get(guideId);
 
-  const steps = [...existing.steps];
-  const lastStep = steps[steps.length - 1];
+    let resultGuide: Guide | undefined;
 
-  // Smart grouping: coalesce rapid consecutive input/scroll actions on the same target/group
-  if (
-    options.coalesceGroupKey &&
-    lastStep &&
-    lastStep.groupId === options.coalesceGroupKey &&
-    lastStep.actionType === newStep.actionType &&
-    newStep.timestamp - lastStep.timestamp < 8000
-  ) {
-    steps[steps.length - 1] = {
-      ...lastStep,
-      instruction: newStep.instruction,
-      timestamp: newStep.timestamp,
-      screenshot: newStep.screenshot || lastStep.screenshot,
-      sensitiveDataRedacted: lastStep.sensitiveDataRedacted || newStep.sensitiveDataRedacted,
-      annotations: newStep.annotations.length > 0 ? newStep.annotations : lastStep.annotations,
+    guideReq.onsuccess = () => {
+      const existing = guideReq.result as Guide | undefined;
+      if (!existing) {
+        return;
+      }
+
+      const steps = [...(existing.steps || [])];
+      const lastStep = steps[steps.length - 1];
+      let targetStepId = newStep.id;
+
+      if (
+        options.coalesceGroupKey &&
+        lastStep &&
+        lastStep.groupId === options.coalesceGroupKey &&
+        lastStep.actionType === newStep.actionType &&
+        newStep.timestamp - lastStep.timestamp < 8000
+      ) {
+        targetStepId = lastStep.id;
+        steps[steps.length - 1] = {
+          ...lastStep,
+          instruction: newStep.instruction,
+          timestamp: newStep.timestamp,
+          screenshot: undefined,
+          sensitiveDataRedacted: lastStep.sensitiveDataRedacted || newStep.sensitiveDataRedacted,
+          annotations: newStep.annotations.length > 0 ? newStep.annotations : lastStep.annotations,
+        };
+      } else {
+        steps.push({
+          ...newStep,
+          screenshot: undefined,
+          guideId,
+          order: steps.length + 1,
+        });
+      }
+
+      if (newStep.screenshot) {
+        shotsStore.put({
+          stepId: targetStepId,
+          guideId,
+          dataUrl: newStep.screenshot,
+        } satisfies ScreenshotRecord);
+      }
+
+      let title = existing.title;
+      if (
+        (!title || title === 'Untitled Workflow Guide' || title === 'Recording in progress…') &&
+        (newStep.pageTitle || newStep.url)
+      ) {
+        title = generateAutoGuideTitle(newStep.pageTitle, newStep.url);
+      }
+
+      const website =
+        existing.website === 'Local Workspace' || !existing.website
+          ? getWebsiteLabel(newStep.url)
+          : existing.website;
+
+      resultGuide = {
+        ...existing,
+        title,
+        website,
+        updatedAt: Date.now(),
+        steps,
+      };
+      guidesStore.put(resultGuide);
     };
-  } else {
-    steps.push({
-      ...newStep,
-      guideId,
-      order: steps.length + 1,
-    });
-  }
 
-  let title = existing.title;
-  if (
-    (!title || title === 'Untitled Workflow Guide' || title === 'Recording in progress…') &&
-    (newStep.pageTitle || newStep.url)
-  ) {
-    title = generateAutoGuideTitle(newStep.pageTitle, newStep.url);
-  }
-
-  const website =
-    existing.website === 'Local Workspace' || !existing.website
-      ? getWebsiteLabel(newStep.url)
-      : existing.website;
-
-  return saveGuide({
-    ...existing,
-    title,
-    website,
-    steps,
+    tx.oncomplete = () => resolve(resultGuide);
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to append step'));
   });
 }
 
@@ -222,11 +350,11 @@ export async function replaceStepScreenshot(
 export async function clearAllGuides(): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_GUIDES, 'readwrite');
-    const store = tx.objectStore(STORE_GUIDES);
-    const req = store.clear();
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to clear database'));
+    const tx = db.transaction([STORE_GUIDES, STORE_SCREENSHOTS], 'readwrite');
+    tx.objectStore(STORE_GUIDES).clear();
+    tx.objectStore(STORE_SCREENSHOTS).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to clear database'));
   });
 }
 

@@ -31,6 +31,8 @@ export type RuntimeMessage =
   | {type: 'SESSION_UPDATED'; session: RecordingSession}
   | {type: 'SETTINGS_UPDATED'; settings: AppSettings}
   | {type: 'GUIDE_UPDATED'; guideId: string}
+  | {type: 'HIDE_WIDGET'}
+  | {type: 'SHOW_WIDGET'}
   | {type: 'PING_CONTENT'};
 
 export interface RuntimeResponse<T = unknown> {

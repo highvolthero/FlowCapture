@@ -1,10 +1,24 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import {build as esbuild} from 'esbuild';
+import {build as esbuild, type Plugin} from 'esbuild';
 import fs from 'fs';
 import JSZip from 'jszip';
 import path from 'path';
 import {defineConfig, type ViteDevServer} from 'vite';
+
+const ignoreCssPlugin: Plugin = {
+  name: 'ignore-css-imports',
+  setup(build) {
+    build.onResolve({filter: /\.css$/}, (args) => ({
+      path: args.path,
+      namespace: 'ignore-css',
+    }));
+    build.onLoad({filter: /.*/, namespace: 'ignore-css'}, () => ({
+      contents: '',
+      loader: 'js',
+    }));
+  },
+};
 
 function addDirToZip(zip: JSZip, rootDir: string, currentDir: string): void {
   const entries = fs.readdirSync(currentDir, {withFileTypes: true});
@@ -29,7 +43,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Bundles MV3 background service worker, content script, and downloadable extension zip
+      // Bundles MV3 background service worker, content script, classic popup script, and downloadable zip
       {
         name: 'build-chrome-extension-scripts',
         apply: 'build',
@@ -42,16 +56,24 @@ export default defineConfig(() => {
             fs.mkdirSync(distDir, {recursive: true});
           }
 
+          // Copy root manifest.json into dist/
+          const rootManifest = path.resolve(__dirname, 'manifest.json');
+          if (fs.existsSync(rootManifest)) {
+            fs.copyFileSync(rootManifest, path.join(distDir, 'manifest.json'));
+          }
+
+          // Bundle background.js as single self-contained IIFE service worker
           await esbuild({
             entryPoints: [path.resolve(__dirname, 'src/background/index.ts')],
             bundle: true,
-            format: 'esm',
+            format: 'iife',
             platform: 'browser',
             target: 'chrome120',
             outfile: path.resolve(distDir, 'background.js'),
             minify: true,
           });
 
+          // Bundle content.js as single self-contained IIFE content script
           await esbuild({
             entryPoints: [path.resolve(__dirname, 'src/content/index.ts')],
             bundle: true,
@@ -62,17 +84,66 @@ export default defineConfig(() => {
             minify: true,
           });
 
-          // Remove crossorigin attributes in extension HTML pages for clean MV3 loading
-          for (const htmlName of ['popup.html', 'dashboard.html']) {
-            const htmlPath = path.join(distDir, htmlName);
-            if (fs.existsSync(htmlPath)) {
-              const raw = fs.readFileSync(htmlPath, 'utf8');
-              const cleaned = raw.replace(/\s+crossorigin(?:="[^"]*")?/g, '');
-              fs.writeFileSync(htmlPath, cleaned, 'utf8');
-            }
+          // Bundle popup.js as classic single-file IIFE so Chrome popup never depends on ESM chunk loading
+          await esbuild({
+            entryPoints: [path.resolve(__dirname, 'src/popup/main.tsx')],
+            bundle: true,
+            format: 'iife',
+            platform: 'browser',
+            target: 'chrome120',
+            jsx: 'automatic',
+            plugins: [ignoreCssPlugin],
+            define: {'process.env.NODE_ENV': '"production"'},
+            outfile: path.resolve(distDir, 'popup.js'),
+            minify: true,
+          });
+
+          // Rewrite dist/popup.html to use the classic ./popup.js script + compiled stylesheet
+          const popupHtmlPath = path.join(distDir, 'popup.html');
+          if (fs.existsSync(popupHtmlPath)) {
+            const raw = fs.readFileSync(popupHtmlPath, 'utf8');
+            const cssMatch = raw.match(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/);
+            const cssTag = cssMatch ? `<link rel="stylesheet" href="${cssMatch[1]}">` : '';
+            const rewritten = `<!doctype html>
+<html lang="en" style="width: 380px; min-height: 480px;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlowCapture</title>
+    <style>
+      html,
+      body {
+        width: 380px;
+        min-height: 480px;
+        margin: 0;
+        background: #ffffff;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+    </style>
+    ${cssTag}
+  </head>
+  <body style="width: 380px; min-height: 480px; margin: 0;" class="w-[380px] min-h-[480px] bg-background text-foreground antialiased overflow-x-hidden">
+    <div id="root"><div style="padding: 20px; font-size: 13px; color: #64748b;">Loading FlowCapture…</div></div>
+    <script defer src="./popup.js"></script>
+  </body>
+</html>
+`;
+            fs.writeFileSync(popupHtmlPath, rewritten, 'utf8');
           }
 
-          // Package ready-to-load Chrome extension zip for web preview download
+          // Strip crossorigin from dashboard.html
+          const dashboardHtmlPath = path.join(distDir, 'dashboard.html');
+          if (fs.existsSync(dashboardHtmlPath)) {
+            const raw = fs.readFileSync(dashboardHtmlPath, 'utf8');
+            fs.writeFileSync(
+              dashboardHtmlPath,
+              raw.replace(/\s+crossorigin(?:="[^"]*")?/g, ''),
+              'utf8'
+            );
+          }
+
+          // Package ready-to-load Chrome extension zip
           const zip = new JSZip();
           addDirToZip(zip, distDir, distDir);
           const zipBuffer = await zip.generateAsync({type: 'nodebuffer'});

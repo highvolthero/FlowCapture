@@ -4,9 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FlowCapture</title>
+    <style>
+      html,
+      body {
+        width: 380px;
+        min-height: 480px;
+        margin: 0;
+        background: #ffffff;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+    </style>
   </head>
-  <body style="width: 380px; min-height: 480px; margin: 0;" class="w-[380px] min-h-[480px] bg-background text-foreground antialiased overflow-x-hidden">
-    <div id="root"></div>
+  <body class="w-[380px] min-h-[480px] bg-background text-foreground antialiased overflow-x-hidden">
+    <div id="root">
+      <div style="padding: 20px; font-size: 13px; color: #64748b;">Loading FlowCapture…</div>
+    </div>
     <script type="module" src="/src/popup/main.tsx"></script>
   </body>
 </html>

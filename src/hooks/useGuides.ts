@@ -10,7 +10,7 @@ import {
 } from '../storage/db';
 import type {Guide} from '../types/guide';
 
-export function useGuides() {
+export function useGuides(includeScreenshots = true) {
   const [guides, setGuides] = useState<Guide[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -18,14 +18,14 @@ export function useGuides() {
   const refresh = useCallback(async () => {
     try {
       setError(null);
-      const list = await getAllGuides();
+      const list = await getAllGuides({includeScreenshots});
       setGuides(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load saved guides.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [includeScreenshots]);
 
   useEffect(() => {
     void refresh();

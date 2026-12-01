@@ -9,7 +9,6 @@ import {
   getElementTypeDescription,
   getNormalizedElementBounds,
 } from '../utils/selector';
-import {isRestrictedUrl} from '../utils/url';
 
 declare global {
   interface Window {
@@ -18,7 +17,7 @@ declare global {
 }
 
 (() => {
-  if (window.__FLOWCAPTURE_INSTALLED__ || isRestrictedUrl(window.location.href)) {
+  if (window.__FLOWCAPTURE_INSTALLED__) {
     return;
   }
   window.__FLOWCAPTURE_INSTALLED__ = true;
@@ -27,14 +26,18 @@ declare global {
   let currentSettings: AppSettings = {...DEFAULT_SETTINGS};
   let widgetHost: HTMLDivElement | null = null;
   let timerInterval: number | null = null;
+  let hiddenForScreenshot = false;
 
   const inputDebounceMap = new WeakMap<Element, number>();
   let scrollDebounceTimer: number | null = null;
   let lastScrollY = window.scrollY;
 
-  function isWidgetElement(target: EventTarget | null): boolean {
-    if (!(target instanceof Node)) return false;
-    return Boolean(widgetHost && (target === widgetHost || widgetHost.contains(target)));
+  function isWidgetEvent(event: Event): boolean {
+    if (!widgetHost) return false;
+    if (event.target instanceof Node && (event.target === widgetHost || widgetHost.contains(event.target))) {
+      return true;
+    }
+    return typeof event.composedPath === 'function' && event.composedPath().includes(widgetHost);
   }
 
   function formatDuration(session: RecordingSession): string {
@@ -66,6 +69,7 @@ declare global {
       widgetHost.remove();
       widgetHost = null;
     }
+    hiddenForScreenshot = false;
   }
 
   function renderWidget(): void {
@@ -142,7 +146,7 @@ declare global {
             font-size: 12px;
             font-weight: 500;
             cursor: pointer;
-            transition: background 150ms ease, border-color 150ms ease;
+            transition: background 120ms ease, border-color 120ms ease;
           }
           .fc-btn:hover {
             background: #f1f5f9;
@@ -198,17 +202,46 @@ declare global {
         });
       }
 
-      shadow.getElementById('fc-toggle-btn')?.addEventListener('click', (e) => {
+      const toggleBtn = shadow.getElementById('fc-toggle-btn');
+      const stopBtn = shadow.getElementById('fc-stop-btn');
+
+      // Stop propagation on mousedown/pointerdown so host page listeners never swallow clicks
+      for (const btn of [toggleBtn, stopBtn]) {
+        btn?.addEventListener('mousedown', (e) => e.stopPropagation());
+        btn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+      }
+
+      toggleBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
         e.stopPropagation();
         if (currentSession.status === 'recording') {
+          currentSession = {
+            ...currentSession,
+            status: 'paused',
+            pausedAt: Date.now(),
+          };
+          renderWidget();
           sendMessage({type: 'PAUSE_RECORDING'});
         } else {
+          const pausedDuration = currentSession.pausedAt
+            ? Date.now() - currentSession.pausedAt
+            : 0;
+          currentSession = {
+            ...currentSession,
+            status: 'recording',
+            pausedAt: null,
+            accumulatedPausedMs: currentSession.accumulatedPausedMs + Math.max(0, pausedDuration),
+          };
+          renderWidget();
           sendMessage({type: 'RESUME_RECORDING'});
         }
       });
 
-      shadow.getElementById('fc-stop-btn')?.addEventListener('click', (e) => {
+      stopBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
         e.stopPropagation();
+        currentSession = {...IDLE_SESSION};
+        removeWidget();
         sendMessage({type: 'STOP_RECORDING', openDashboard: true});
       });
 
@@ -219,6 +252,11 @@ declare global {
           timerEl.textContent = formatDuration(currentSession);
         }
       }, 500);
+    }
+
+    if (widgetHost) {
+      widgetHost.style.visibility = hiddenForScreenshot ? 'hidden' : 'visible';
+      widgetHost.style.opacity = hiddenForScreenshot ? '0' : '1';
     }
 
     const shadow = widgetHost.shadowRoot;
@@ -256,15 +294,14 @@ declare global {
   document.addEventListener(
     'click',
     (event) => {
-      if (currentSession.status !== 'recording' || isWidgetElement(event.target)) return;
+      if (currentSession.status !== 'recording' || isWidgetEvent(event)) return;
       const el = findInteractiveTarget(event.target);
       if (!el) return;
 
-      // Let change/input events represent select/text-input interactions cleanly
       if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return;
       if (el instanceof HTMLInputElement) {
         const type = (el.type || 'text').toLowerCase();
-        if (type === 'checkbox' || type === 'radio') return; // Handled by change
+        if (type === 'checkbox' || type === 'radio') return;
         if (type !== 'submit' && type !== 'button' && type !== 'reset') return;
       }
 
@@ -291,7 +328,7 @@ declare global {
   document.addEventListener(
     'input',
     (event) => {
-      if (currentSession.status !== 'recording' || isWidgetElement(event.target)) return;
+      if (currentSession.status !== 'recording' || isWidgetEvent(event)) return;
       const target = event.target;
       if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
         return;
@@ -330,7 +367,7 @@ declare global {
           sensitiveDataRedacted: redacted,
           groupKey: `input:${window.location.pathname}:${selector}`,
         });
-      }, 550);
+      }, 650);
 
       inputDebounceMap.set(target, timerId);
     },
@@ -340,7 +377,7 @@ declare global {
   document.addEventListener(
     'change',
     (event) => {
-      if (currentSession.status !== 'recording' || isWidgetElement(event.target)) return;
+      if (currentSession.status !== 'recording' || isWidgetEvent(event)) return;
       const target = event.target;
 
       if (target instanceof HTMLSelectElement) {
@@ -399,7 +436,7 @@ declare global {
   document.addEventListener(
     'submit',
     (event) => {
-      if (currentSession.status !== 'recording' || isWidgetElement(event.target)) return;
+      if (currentSession.status !== 'recording' || isWidgetEvent(event)) return;
       const form = event.target;
       if (!(form instanceof HTMLFormElement)) return;
       const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
@@ -433,7 +470,7 @@ declare global {
         scrollDebounceTimer = null;
         if (currentSession.status !== 'recording' || !currentSettings.captureScrolls) return;
         const delta = window.scrollY - lastScrollY;
-        if (Math.abs(delta) < 220) return;
+        if (Math.abs(delta) < 300) return;
         const direction = delta > 0 ? 'down' : 'up';
         lastScrollY = window.scrollY;
 
@@ -449,13 +486,36 @@ declare global {
           sensitiveDataRedacted: false,
           groupKey: `scroll:${window.location.pathname}:${direction}`,
         });
-      }, 900);
+      }, 1000);
     },
     {passive: true}
   );
 
   chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (message.type === 'PING_CONTENT') {
+      sendResponse({ok: true});
+      return false;
+    }
+    if (message.type === 'HIDE_WIDGET') {
+      hiddenForScreenshot = true;
+      if (widgetHost) {
+        widgetHost.style.visibility = 'hidden';
+        widgetHost.style.opacity = '0';
+      }
+      // Wait 2 animation frames so Chrome's compositor paints without the floating widget
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          sendResponse({ok: true});
+        });
+      });
+      return true;
+    }
+    if (message.type === 'SHOW_WIDGET') {
+      hiddenForScreenshot = false;
+      if (widgetHost && currentSession.status !== 'idle') {
+        widgetHost.style.visibility = 'visible';
+        widgetHost.style.opacity = '1';
+      }
       sendResponse({ok: true});
       return false;
     }
@@ -478,7 +538,6 @@ declare global {
     },
   });
 
-  // Hydrate initial session & settings
   Promise.all([getSession(), getSettings()]).then(([session, settings]) => {
     currentSession = session;
     currentSettings = settings;

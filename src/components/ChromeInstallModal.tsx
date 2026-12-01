@@ -20,11 +20,23 @@ export function ChromeInstallModal({
   onOpenChange,
   onCreateManualGuide,
 }: ChromeInstallModalProps) {
-  const handleDownloadExtension = () => {
-    const a = document.createElement('a');
-    a.href = './flowcapture-extension.zip';
-    a.download = 'flowcapture-extension.zip';
-    a.click();
+  const handleDownloadExtension = async () => {
+    try {
+      const res = await fetch('./flowcapture-extension.zip');
+      if (!res.ok) throw new Error('Extension archive is not ready yet.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'flowcapture-extension.zip';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      const a = document.createElement('a');
+      a.href = './flowcapture-extension.zip';
+      a.download = 'flowcapture-extension.zip';
+      a.click();
+    }
   };
 
   return (

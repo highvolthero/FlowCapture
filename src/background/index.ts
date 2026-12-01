@@ -9,11 +9,14 @@ import type {Annotation, Step} from '../types/guide';
 import type {CapturedEventPayload, RuntimeMessage, RuntimeResponse} from '../types/messages';
 import {IDLE_SESSION, type RecordingSession} from '../types/settings';
 import {generateInstruction} from '../utils/instructionGenerator';
-import {getWebsiteLabel, isRestrictedUrl} from '../utils/url';
+import {getWebsiteLabel} from '../utils/url';
 
 let lastCapturedScreenshotTime = 0;
 let lastScreenshotDataUrl = '';
-const MIN_CAPTURE_INTERVAL_MS = 380;
+const MIN_CAPTURE_INTERVAL_MS = 600;
+
+// Serialize DB step writes so rapid events never race, while Pause/Stop always preempt cleanly
+let eventQueue: Promise<void> = Promise.resolve();
 
 async function updateActionBadge(session: RecordingSession): Promise<void> {
   try {
@@ -33,19 +36,18 @@ async function updateActionBadge(session: RecordingSession): Promise<void> {
 
 async function broadcastSession(session: RecordingSession): Promise<void> {
   await saveSession(session);
-  await updateActionBadge(session);
+  void updateActionBadge(session);
 
+  // Notify only active tab(s); background/other tabs also sync via chrome.storage.onChanged
   try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id && !tab.incognito && !isRestrictedUrl(tab.url)) {
-        chrome.tabs.sendMessage(tab.id, {type: 'SESSION_UPDATED', session}).catch(() => {
-          // Content script may not be loaded on inactive/discarded tabs
-        });
+    const activeTabs = await chrome.tabs.query({active: true});
+    for (const tab of activeTabs) {
+      if (tab.id && !tab.incognito) {
+        chrome.tabs.sendMessage(tab.id, {type: 'SESSION_UPDATED', session}).catch(() => {});
       }
     }
   } catch {
-    // Ignore tab query failures
+    // Ignore
   }
 }
 
@@ -65,23 +67,42 @@ async function ensureContentScriptInjected(tabId: number): Promise<boolean> {
   }
 }
 
+async function hideWidgetForScreenshot(tabId?: number): Promise<void> {
+  if (typeof tabId !== 'number') return;
+  try {
+    await Promise.race([
+      chrome.tabs.sendMessage(tabId, {type: 'HIDE_WIDGET'}).catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 100)),
+    ]);
+  } catch {
+    // Ignore if content script not attached
+  }
+}
+
+function showWidgetAfterScreenshot(tabId?: number): void {
+  if (typeof tabId !== 'number') return;
+  chrome.tabs.sendMessage(tabId, {type: 'SHOW_WIDGET'}).catch(() => {});
+}
+
 async function captureTabScreenshot(
   windowId: number | undefined,
+  tabId: number | undefined,
   actionType: Step['actionType'],
   deduplicate: boolean,
   quality: number
 ): Promise<string | undefined> {
   const now = Date.now();
-  if (deduplicate && actionType === 'scroll' && now - lastCapturedScreenshotTime < 1200 && lastScreenshotDataUrl) {
+  if (deduplicate && actionType === 'scroll' && now - lastCapturedScreenshotTime < 1400 && lastScreenshotDataUrl) {
     return lastScreenshotDataUrl;
   }
   if (deduplicate && now - lastCapturedScreenshotTime < MIN_CAPTURE_INTERVAL_MS && lastScreenshotDataUrl) {
     return lastScreenshotDataUrl;
   }
 
+  await hideWidgetForScreenshot(tabId);
   try {
     const targetWindow = windowId ?? chrome.windows.WINDOW_ID_CURRENT;
-    const clampedQuality = Math.max(60, Math.min(95, Math.round(quality * 100)));
+    const clampedQuality = Math.max(55, Math.min(92, Math.round(quality * 100)));
     const dataUrl = await chrome.tabs.captureVisibleTab(targetWindow, {
       format: 'jpeg',
       quality: clampedQuality,
@@ -93,6 +114,8 @@ async function captureTabScreenshot(
     return dataUrl;
   } catch {
     return undefined;
+  } finally {
+    showWidgetAfterScreenshot(tabId);
   }
 }
 
@@ -111,17 +134,8 @@ async function handleStartRecording(requestedTabId?: number): Promise<RuntimeRes
   if (targetTab.incognito) {
     return {ok: false, error: 'FlowCapture does not record Incognito sessions for privacy.'};
   }
-  if (isRestrictedUrl(targetTab.url)) {
-    return {
-      ok: false,
-      error: 'Chrome internal and restricted pages cannot be recorded. Open a standard http/https website.',
-    };
-  }
 
-  const injected = await ensureContentScriptInjected(targetTab.id);
-  if (!injected) {
-    return {ok: false, error: 'Unable to attach recorder to this tab. Try reloading the page.'};
-  }
+  await ensureContentScriptInjected(targetTab.id);
 
   const guide = await createEmptyGuide({
     title: 'Recording in progress…',
@@ -194,7 +208,11 @@ async function openDashboardTab(guideId?: string): Promise<void> {
 async function handleStopRecording(openDashboard = true): Promise<RuntimeResponse<{guideId: string | null}>> {
   const session = await getSession();
   const guideId = session.activeGuideId;
+  // Broadcast idle immediately so floating widget and popup respond with zero lag
   await broadcastSession({...IDLE_SESSION});
+
+  // Wait for any in-flight queued step write before opening the editor
+  await eventQueue.catch(() => {});
 
   if (openDashboard && guideId) {
     const guide = await getGuide(guideId);
@@ -207,27 +225,34 @@ async function handleStopRecording(openDashboard = true): Promise<RuntimeRespons
   return {ok: true, data: {guideId}};
 }
 
-async function handleCapturedEvent(
+async function processCapturedEvent(
   payload: CapturedEventPayload,
   sender: chrome.runtime.MessageSender
-): Promise<RuntimeResponse<void>> {
+): Promise<void> {
   const session = await getSession();
   if (session.status !== 'recording' || !session.activeGuideId) {
-    return {ok: false, error: 'Not currently recording.'};
+    return;
   }
 
   const tab = sender.tab;
-  if (tab?.incognito || isRestrictedUrl(payload.url)) {
-    return {ok: false, error: 'Restricted or incognito page skipped.'};
+  if (tab?.incognito) {
+    return;
   }
 
   const settings = await getSettings();
   const screenshot = await captureTabScreenshot(
     tab?.windowId,
+    tab?.id,
     payload.actionType,
     settings.deduplicateScreenshots,
     settings.screenshotQuality
   );
+
+  // Re-check session in case Pause/Stop occurred while screenshot was being captured
+  const latestSession = await getSession();
+  if (latestSession.status !== 'recording' || !latestSession.activeGuideId) {
+    return;
+  }
 
   const annotations: Annotation[] = [];
   if (
@@ -253,8 +278,8 @@ async function handleCapturedEvent(
   const instruction = generateInstruction(payload);
   const step: Step = {
     id: crypto.randomUUID(),
-    guideId: session.activeGuideId,
-    order: session.stepCount + 1,
+    guideId: latestSession.activeGuideId,
+    order: latestSession.stepCount + 1,
     actionType: payload.actionType,
     instruction,
     screenshot,
@@ -270,22 +295,24 @@ async function handleCapturedEvent(
     groupId: settings.groupRelatedActions ? payload.groupKey : undefined,
   };
 
-  const updatedGuide = await appendOrCoalesceStep(session.activeGuideId, step, {
+  const updatedGuide = await appendOrCoalesceStep(latestSession.activeGuideId, step, {
     coalesceGroupKey: settings.groupRelatedActions ? payload.groupKey : undefined,
   });
 
   if (updatedGuide) {
     const nextSession: RecordingSession = {
-      ...session,
+      ...latestSession,
       stepCount: updatedGuide.steps.length,
       lastCaptureAt: Date.now(),
       lastUrl: payload.url,
       lastTitle: payload.pageTitle,
     };
-    await broadcastSession(nextSession);
+    await saveSession(nextSession);
+    void updateActionBadge(nextSession);
+    if (tab?.id) {
+      chrome.tabs.sendMessage(tab.id, {type: 'SESSION_UPDATED', session: nextSession}).catch(() => {});
+    }
   }
-
-  return {ok: true};
 }
 
 // Rehydrate badge on service worker startup
@@ -301,7 +328,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 
 // Track navigations during active recording
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== 'complete' || tab.incognito || isRestrictedUrl(tab.url)) {
+  if (changeInfo.status !== 'complete' || tab.incognito) {
     return;
   }
   const session = await getSession();
@@ -309,54 +336,62 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     return;
   }
 
-  // Ensure widget appears after navigation
   await ensureContentScriptInjected(tabId);
   chrome.tabs.sendMessage(tabId, {type: 'SESSION_UPDATED', session}).catch(() => {});
 
   if (tab.active && tab.url && tab.url !== session.lastUrl) {
-    const settings = await getSettings();
-    const screenshot = await captureTabScreenshot(
-      tab.windowId,
-      'navigate',
-      settings.deduplicateScreenshots,
-      settings.screenshotQuality
-    );
-    const payload: CapturedEventPayload = {
-      actionType: 'navigate',
-      url: tab.url,
-      pageTitle: tab.title || getWebsiteLabel(tab.url),
-      timestamp: Date.now(),
-      elementLabel: tab.title || getWebsiteLabel(tab.url),
-      elementType: 'page',
-      elementSelector: 'document',
-      sensitiveDataRedacted: false,
-    };
-    const step: Step = {
-      id: crypto.randomUUID(),
-      guideId: session.activeGuideId,
-      order: session.stepCount + 1,
-      actionType: 'navigate',
-      instruction: generateInstruction(payload),
-      screenshot,
-      url: tab.url,
-      pageTitle: tab.title || '',
-      timestamp: payload.timestamp,
-      elementLabel: payload.elementLabel,
-      elementType: 'page',
-      annotations: [],
-      sensitiveDataRedacted: false,
-    };
-    const updatedGuide = await appendOrCoalesceStep(session.activeGuideId, step);
-    if (updatedGuide) {
-      await broadcastSession({
-        ...session,
-        activeTabId: tabId,
-        stepCount: updatedGuide.steps.length,
-        lastCaptureAt: Date.now(),
-        lastUrl: tab.url,
-        lastTitle: tab.title || '',
-      });
-    }
+    eventQueue = eventQueue.then(async () => {
+      const latest = await getSession();
+      if (latest.status !== 'recording' || !latest.activeGuideId || !tab.url || tab.url === latest.lastUrl) {
+        return;
+      }
+      const settings = await getSettings();
+      const screenshot = await captureTabScreenshot(
+        tab.windowId,
+        tabId,
+        'navigate',
+        settings.deduplicateScreenshots,
+        settings.screenshotQuality
+      );
+      const payload: CapturedEventPayload = {
+        actionType: 'navigate',
+        url: tab.url,
+        pageTitle: tab.title || getWebsiteLabel(tab.url),
+        timestamp: Date.now(),
+        elementLabel: tab.title || getWebsiteLabel(tab.url),
+        elementType: 'page',
+        elementSelector: 'document',
+        sensitiveDataRedacted: false,
+      };
+      const step: Step = {
+        id: crypto.randomUUID(),
+        guideId: latest.activeGuideId,
+        order: latest.stepCount + 1,
+        actionType: 'navigate',
+        instruction: generateInstruction(payload),
+        screenshot,
+        url: tab.url,
+        pageTitle: tab.title || '',
+        timestamp: payload.timestamp,
+        elementLabel: payload.elementLabel,
+        elementType: 'page',
+        annotations: [],
+        sensitiveDataRedacted: false,
+      };
+      const updatedGuide = await appendOrCoalesceStep(latest.activeGuideId, step);
+      if (updatedGuide) {
+        const nextSession: RecordingSession = {
+          ...latest,
+          activeTabId: tabId,
+          stepCount: updatedGuide.steps.length,
+          lastCaptureAt: Date.now(),
+          lastUrl: tab.url,
+          lastTitle: tab.title || '',
+        };
+        await saveSession(nextSession);
+        chrome.tabs.sendMessage(tabId, {type: 'SESSION_UPDATED', session: nextSession}).catch(() => {});
+      }
+    });
   }
 });
 
@@ -365,7 +400,7 @@ chrome.tabs.onActivated.addListener(async ({tabId}) => {
   const session = await getSession();
   if (session.status === 'idle') return;
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-  if (!tab || tab.incognito || isRestrictedUrl(tab.url)) return;
+  if (!tab || tab.incognito) return;
   await ensureContentScriptInjected(tabId);
   chrome.tabs.sendMessage(tabId, {type: 'SESSION_UPDATED', session}).catch(() => {});
 });
@@ -419,18 +454,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
       case 'CAPTURE_EVENT': {
-        sendResponse(await handleCapturedEvent(message.payload, sender));
+        // Respond immediately so content script never stalls; serialize DB & screenshot work in background queue
+        sendResponse({ok: true});
+        eventQueue = eventQueue.then(() => processCapturedEvent(message.payload, sender)).catch(() => {});
         break;
       }
       case 'RETAKE_SCREENSHOT': {
         const [activeTab] = await chrome.tabs.query({active: true, currentWindow: true});
-        if (!activeTab || activeTab.incognito || isRestrictedUrl(activeTab.url)) {
-          sendResponse({ok: false, error: 'Switch to a standard web tab to capture a new screenshot.'});
+        if (!activeTab || activeTab.incognito) {
+          sendResponse({ok: false, error: 'No eligible active tab found to capture.'});
           break;
         }
         const settings = await getSettings();
         const dataUrl = await captureTabScreenshot(
           activeTab.windowId,
+          activeTab.id,
           'manual',
           false,
           settings.screenshotQuality
