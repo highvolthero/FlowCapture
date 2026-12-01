@@ -1,4 +1,12 @@
-import {Copy, GripVertical, Image as ImageIcon, Plus, Trash2} from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  GripVertical,
+  Image as ImageIcon,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import {useState} from 'react';
 import {Button} from '../components/ui/button';
 import type {Step} from '../types/guide';
@@ -114,11 +122,31 @@ export function StepListPanel({
                   </div>
                 </div>
 
-                {/* Hover controls */}
+                {/* Hover & keyboard-accessible controls */}
                 <div
-                  className="absolute right-1.5 top-1.5 hidden group-hover:flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 shadow-sm"
+                  className="absolute right-1.5 top-1.5 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 shadow-sm"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  <button
+                    type="button"
+                    aria-label="Move step up"
+                    title="Move up"
+                    disabled={index === 0}
+                    onClick={() => onReorderSteps(index, index - 1)}
+                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Move step down"
+                    title="Move down"
+                    disabled={index === steps.length - 1}
+                    onClick={() => onReorderSteps(index, index + 1)}
+                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
                   <button
                     type="button"
                     aria-label="Duplicate step"

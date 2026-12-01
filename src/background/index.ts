@@ -191,9 +191,14 @@ async function handleResumeRecording(): Promise<RuntimeResponse<RecordingSession
   return {ok: true, data: updated};
 }
 
-async function openDashboardTab(guideId?: string): Promise<void> {
+async function openDashboardTab(guideId?: string, section?: 'settings'): Promise<void> {
   const baseUrl = chrome.runtime.getURL('dashboard.html');
-  const url = guideId ? `${baseUrl}#guide=${encodeURIComponent(guideId)}` : baseUrl;
+  const hash = guideId
+    ? `#guide=${encodeURIComponent(guideId)}`
+    : section === 'settings'
+      ? '#settings'
+      : '';
+  const url = `${baseUrl}${hash}`;
   const existingTabs = await chrome.tabs.query({url: `${baseUrl}*`});
   if (existingTabs.length > 0 && existingTabs[0].id) {
     await chrome.tabs.update(existingTabs[0].id, {active: true, url});
@@ -326,23 +331,33 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateActionBadge(session);
 });
 
-// Track navigations during active recording
+// Track navigations during active or paused recording
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status !== 'complete' || tab.incognito) {
     return;
   }
   const session = await getSession();
-  if (session.status !== 'recording' || !session.activeGuideId) {
+  if (session.status === 'idle' || !session.activeGuideId) {
     return;
   }
 
   await ensureContentScriptInjected(tabId);
   chrome.tabs.sendMessage(tabId, {type: 'SESSION_UPDATED', session}).catch(() => {});
 
-  if (tab.active && tab.url && tab.url !== session.lastUrl) {
+  if (session.status === 'recording' && tab.active && tab.url && tab.url !== session.lastUrl) {
     eventQueue = eventQueue.then(async () => {
       const latest = await getSession();
       if (latest.status !== 'recording' || !latest.activeGuideId || !tab.url || tab.url === latest.lastUrl) {
+        return;
+      }
+      // Avoid emitting a redundant navigate step right after a link click already captured the transition
+      if (latest.lastCaptureAt && Date.now() - latest.lastCaptureAt < 1100) {
+        await saveSession({
+          ...latest,
+          activeTabId: tabId,
+          lastUrl: tab.url,
+          lastTitle: tab.title || '',
+        });
         return;
       }
       const settings = await getSettings();
@@ -449,7 +464,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
       case 'OPEN_DASHBOARD': {
-        await openDashboardTab(message.guideId);
+        await openDashboardTab(message.guideId, message.section);
         sendResponse({ok: true});
         break;
       }
@@ -460,15 +475,30 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
       case 'RETAKE_SCREENSHOT': {
+        const extPrefix = chrome.runtime.getURL('');
         const [activeTab] = await chrome.tabs.query({active: true, currentWindow: true});
-        if (!activeTab || activeTab.incognito) {
-          sendResponse({ok: false, error: 'No eligible active tab found to capture.'});
-          break;
+        let targetTab = activeTab;
+
+        if (!targetTab || targetTab.incognito || targetTab.url?.startsWith(extPrefix)) {
+          const allActiveTabs = await chrome.tabs.query({active: true});
+          const externalTab = allActiveTabs.find(
+            (t) => !t.incognito && t.url && !t.url.startsWith(extPrefix)
+          );
+          if (!externalTab) {
+            sendResponse({
+              ok: false,
+              error:
+                'Open the target webpage in a separate Chrome window to capture it directly, or upload a replacement image.',
+            });
+            break;
+          }
+          targetTab = externalTab;
         }
+
         const settings = await getSettings();
         const dataUrl = await captureTabScreenshot(
-          activeTab.windowId,
-          activeTab.id,
+          targetTab.windowId,
+          targetTab.id,
           'manual',
           false,
           settings.screenshotQuality

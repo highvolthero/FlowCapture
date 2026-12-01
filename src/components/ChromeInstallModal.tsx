@@ -1,4 +1,6 @@
 import {Chrome, Download, FolderOpen, Keyboard, ShieldCheck} from 'lucide-react';
+import {toast} from 'sonner';
+import {downloadExtensionZip} from '../services/downloadExtension';
 import {Button} from './ui/button';
 import {
   Dialog,
@@ -22,20 +24,10 @@ export function ChromeInstallModal({
 }: ChromeInstallModalProps) {
   const handleDownloadExtension = async () => {
     try {
-      const res = await fetch('./flowcapture-extension.zip');
-      if (!res.ok) throw new Error('Extension archive is not ready yet.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'flowcapture-extension.zip';
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      const a = document.createElement('a');
-      a.href = './flowcapture-extension.zip';
-      a.download = 'flowcapture-extension.zip';
-      a.click();
+      await downloadExtensionZip();
+      toast.success('Downloaded flowcapture-extension.zip — unzip it and load the extracted folder in chrome://extensions.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to download extension zip.');
     }
   };
 

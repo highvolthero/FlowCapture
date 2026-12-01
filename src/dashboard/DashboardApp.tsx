@@ -11,8 +11,11 @@ import {useGuides} from '../hooks/useGuides';
 import {useRecorderSession} from '../hooks/useRecorderSession';
 import {useSettings} from '../hooks/useTheme';
 import {importWorkspaceBackup} from '../services/backupService';
+import {downloadExtensionZip} from '../services/downloadExtension';
 import {startRecording, stopRecording} from '../services/extensionBridge';
 import {isExtensionRuntime} from '../storage/chromeStorage';
+import {getGuide} from '../storage/db';
+import type {Guide} from '../types/guide';
 import {GuideGrid} from './GuideGrid';
 import {SettingsView} from './SettingsView';
 import {Sidebar, type DashboardSection} from './Sidebar';
@@ -50,21 +53,66 @@ export function DashboardApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [popupPreviewOpen, setPopupPreviewOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [fallbackGuide, setFallbackGuide] = useState<Guide | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
+  const prevStatusRef = useRef(session.status);
   const inExtension = isExtensionRuntime();
 
   useEffect(() => {
     const onHashChange = () => {
       const parsed = parseHashState();
       setActiveGuideId(parsed.guideId);
+      setFallbackGuide(null);
       if (parsed.section === 'settings') {
         setActiveSection('settings');
+      } else if (!parsed.guideId && window.location.hash === '') {
+        setActiveSection('all');
+      }
+      void refresh();
+    };
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
       }
     };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (prevStatusRef.current !== 'idle' && session.status === 'idle') {
+      void refresh();
+    }
+    prevStatusRef.current = session.status;
+  }, [session.status, refresh]);
+
+  useEffect(() => {
+    if (!activeGuideId) {
+      setFallbackGuide(null);
+      return;
+    }
+    const found = guides.find((g) => g.id === activeGuideId);
+    if (found) {
+      setFallbackGuide(null);
+      return;
+    }
+    let cancelled = false;
+    void getGuide(activeGuideId).then((loaded) => {
+      if (!cancelled && loaded) {
+        setFallbackGuide(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGuideId, guides]);
 
   const openGuide = (guideId: string) => {
     setActiveGuideId(guideId);
@@ -73,6 +121,7 @@ export function DashboardApp() {
 
   const closeGuide = () => {
     setActiveGuideId(null);
+    setFallbackGuide(null);
     window.location.hash = '';
   };
 
@@ -83,7 +132,7 @@ export function DashboardApp() {
     }
     const res = await startRecording();
     if (!res.ok) {
-      toast.error(res.error || 'Open a standard web tab first, then start recording.');
+      toast.error(res.error || 'Open an active browser tab first, then start recording.');
       return;
     }
     toast.success('Recording started.');
@@ -129,7 +178,9 @@ export function DashboardApp() {
     );
   }, [guides, activeSection, searchQuery]);
 
-  const activeGuide = activeGuideId ? guides.find((g) => g.id === activeGuideId) ?? null : null;
+  const activeGuide = activeGuideId
+    ? guides.find((g) => g.id === activeGuideId) ?? fallbackGuide
+    : null;
 
   if (activeGuide) {
     return (
@@ -280,14 +331,17 @@ export function DashboardApp() {
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => {
-                        const a = document.createElement('a');
-                        a.href = './flowcapture-extension.zip';
-                        a.download = 'flowcapture-extension.zip';
-                        a.click();
-                        toast.success(
-                          'Downloading flowcapture-extension.zip — unzip it and select the unzipped folder in chrome://extensions.'
-                        );
+                      onClick={async () => {
+                        try {
+                          await downloadExtensionZip();
+                          toast.success(
+                            'Downloaded flowcapture-extension.zip — unzip it and select the unzipped folder in chrome://extensions.'
+                          );
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error ? err.message : 'Failed to download extension zip.'
+                          );
+                        }
                       }}
                     >
                       Download Extension (.zip)
@@ -371,6 +425,7 @@ export function DashboardApp() {
                 onOpenSettings={() => {
                   setPopupPreviewOpen(false);
                   setActiveSection('settings');
+                  window.location.hash = '#settings';
                 }}
                 onOpenInstallHelp={() => {
                   setPopupPreviewOpen(false);

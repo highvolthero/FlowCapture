@@ -23,7 +23,7 @@ export async function exportWorkspaceBackup(): Promise<void> {
   anchor.href = url;
   anchor.download = `flowcapture-backup-${dateStr}.json`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 export async function importWorkspaceBackup(file: File): Promise<number> {

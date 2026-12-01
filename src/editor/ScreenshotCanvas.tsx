@@ -11,7 +11,7 @@ import {
   Type,
   Upload,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {Button} from '../components/ui/button';
 import {Input} from '../components/ui/input';
@@ -51,6 +51,7 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
   const [pendingCrop, setPendingCrop] = useState<CropRect | null>(null);
   const [textDraft, setTextDraft] = useState<{x: number; y: number; value: string} | null>(null);
   const [retaking, setRetaking] = useState(false);
+  const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -58,6 +59,33 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
 
   const annotations = step.annotations || [];
   const activeCrop = step.cropRect;
+
+  useEffect(() => {
+    setSelectedAnnId(null);
+    setDrag(null);
+    setPendingCrop(null);
+    setTextDraft(null);
+    setNaturalSize(null);
+  }, [step.id]);
+
+  useEffect(() => {
+    if (!selectedAnnId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      onUpdateStep({annotations: annotations.filter((a) => a.id !== selectedAnnId)});
+      setSelectedAnnId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedAnnId, annotations, onUpdateStep]);
 
   const getRelativeCoords = (e: React.MouseEvent): {x: number; y: number} => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -164,7 +192,6 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
 
   const applyCrop = () => {
     if (!pendingCrop) return;
-    // Remap existing annotations relative to cropped bounds or keep normalized cleanly
     const base = activeCrop ?? {x: 0, y: 0, width: 1, height: 1};
     const nextCrop: CropRect = {
       x: base.x + pendingCrop.x * base.width,
@@ -172,14 +199,110 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
       width: pendingCrop.width * base.width,
       height: pendingCrop.height * base.height,
     };
-    onUpdateStep({cropRect: nextCrop});
+
+    const px = pendingCrop.x;
+    const py = pendingCrop.y;
+    const pw = pendingCrop.width;
+    const ph = pendingCrop.height;
+
+    const remappedAnnotations = annotations
+      .map((ann): Annotation | null => {
+        if (ann.type === 'arrow') {
+          const nx1 = (ann.coordinates.x - px) / pw;
+          const ny1 = (ann.coordinates.y - py) / ph;
+          const nx2 = ((ann.coordinates.x2 ?? ann.coordinates.x) - px) / pw;
+          const ny2 = ((ann.coordinates.y2 ?? ann.coordinates.y) - py) / ph;
+          if (
+            Math.max(nx1, nx2) < 0 ||
+            Math.min(nx1, nx2) > 1 ||
+            Math.max(ny1, ny2) < 0 ||
+            Math.min(ny1, ny2) > 1
+          ) {
+            return null;
+          }
+          return {
+            ...ann,
+            coordinates: {
+              x: Math.max(0, Math.min(1, nx1)),
+              y: Math.max(0, Math.min(1, ny1)),
+              x2: Math.max(0, Math.min(1, nx2)),
+              y2: Math.max(0, Math.min(1, ny2)),
+            },
+          };
+        }
+        if (ann.type === 'text') {
+          const nx = (ann.coordinates.x - px) / pw;
+          const ny = (ann.coordinates.y - py) / ph;
+          if (nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+            return null;
+          }
+          return {
+            ...ann,
+            coordinates: {x: nx, y: ny},
+          };
+        }
+        const ox = ann.coordinates.x;
+        const oy = ann.coordinates.y;
+        const ow = ann.coordinates.width ?? 0.1;
+        const oh = ann.coordinates.height ?? 0.06;
+        const left = Math.max(0, (ox - px) / pw);
+        const top = Math.max(0, (oy - py) / ph);
+        const right = Math.min(1, (ox + ow - px) / pw);
+        const bottom = Math.min(1, (oy + oh - py) / ph);
+        if (right - left <= 0.005 || bottom - top <= 0.005) {
+          return null;
+        }
+        return {
+          ...ann,
+          coordinates: {x: left, y: top, width: right - left, height: bottom - top},
+        };
+      })
+      .filter((a): a is Annotation => a !== null);
+
+    onUpdateStep({cropRect: nextCrop, annotations: remappedAnnotations});
     setPendingCrop(null);
+    setSelectedAnnId(null);
     setTool('select');
     toast.success('Screenshot cropped.');
   };
 
   const resetCrop = () => {
-    onUpdateStep({cropRect: undefined});
+    if (activeCrop && annotations.length > 0) {
+      const restoredAnnotations = annotations.map((ann) => {
+        if (ann.type === 'arrow') {
+          return {
+            ...ann,
+            coordinates: {
+              x: activeCrop.x + ann.coordinates.x * activeCrop.width,
+              y: activeCrop.y + ann.coordinates.y * activeCrop.height,
+              x2: activeCrop.x + (ann.coordinates.x2 ?? ann.coordinates.x) * activeCrop.width,
+              y2: activeCrop.y + (ann.coordinates.y2 ?? ann.coordinates.y) * activeCrop.height,
+            },
+          };
+        }
+        if (ann.type === 'text') {
+          return {
+            ...ann,
+            coordinates: {
+              x: activeCrop.x + ann.coordinates.x * activeCrop.width,
+              y: activeCrop.y + ann.coordinates.y * activeCrop.height,
+            },
+          };
+        }
+        return {
+          ...ann,
+          coordinates: {
+            x: activeCrop.x + ann.coordinates.x * activeCrop.width,
+            y: activeCrop.y + ann.coordinates.y * activeCrop.height,
+            width: (ann.coordinates.width ?? 0.1) * activeCrop.width,
+            height: (ann.coordinates.height ?? 0.06) * activeCrop.height,
+          },
+        };
+      });
+      onUpdateStep({cropRect: undefined, annotations: restoredAnnotations});
+    } else {
+      onUpdateStep({cropRect: undefined});
+    }
     setPendingCrop(null);
     toast.success('Original screenshot framing restored.');
   };
@@ -227,16 +350,16 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
     {id: 'crop', label: 'Crop', icon: Crop},
   ];
 
-  const renderCroppedImageStyle = () => {
+  const renderCroppedImageStyle = (): React.CSSProperties | undefined => {
     if (!activeCrop) return undefined;
-    const scaleX = 1 / activeCrop.width;
-    const scaleY = 1 / activeCrop.height;
     return {
-      transformOrigin: 'top left',
-      transform: `scale(${scaleX}, ${scaleY}) translate(${-activeCrop.x * 100}%, ${
-        -activeCrop.y * 100
-      }%)`,
-    } as React.CSSProperties;
+      position: 'absolute',
+      left: `${(-activeCrop.x / activeCrop.width) * 100}%`,
+      top: `${(-activeCrop.y / activeCrop.height) * 100}%`,
+      width: `${(1 / activeCrop.width) * 100}%`,
+      height: `${(1 / activeCrop.height) * 100}%`,
+      maxWidth: 'none',
+    };
   };
 
   return (
@@ -393,7 +516,11 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
             className="relative w-full overflow-hidden"
             style={
               activeCrop
-                ? {aspectRatio: `${activeCrop.width * 16} / ${activeCrop.height * 9}`}
+                ? {
+                    aspectRatio: `${activeCrop.width * (naturalSize?.width ?? 16)} / ${
+                      activeCrop.height * (naturalSize?.height ?? 9)
+                    }`,
+                  }
                 : undefined
             }
           >
@@ -402,8 +529,17 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
               alt={step.instruction}
               draggable={false}
               referrerPolicy="no-referrer"
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth && img.naturalHeight) {
+                  setNaturalSize({width: img.naturalWidth, height: img.naturalHeight});
+                }
+              }}
               style={renderCroppedImageStyle()}
-              className="block w-full h-auto pointer-events-none"
+              className={cn(
+                'block pointer-events-none',
+                !activeCrop && 'w-full h-auto'
+              )}
             />
           </div>
 

@@ -1,4 +1,4 @@
-import {Download, FileCode2, FileText, FileType} from 'lucide-react';
+import {Check, Copy, Download, FileCode2, FileText, FileType} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {toast} from 'sonner';
 import {Button} from '../components/ui/button';
@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import {exportGuideToHtml} from '../services/exportHtml';
-import {exportGuideToMarkdown} from '../services/exportMarkdown';
+import {buildMarkdownContent, exportGuideToMarkdown} from '../services/exportMarkdown';
 import {exportGuideToPdf} from '../services/exportPdf';
 import type {ExportFormat, Guide} from '../types/guide';
 import {cn} from '../utils/cn';
@@ -30,12 +30,14 @@ export function ExportModal({open, onOpenChange, guide, initialFormat}: ExportMo
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bundleMdImages, setBundleMdImages] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
 
   useEffect(() => {
     if (open) {
       setFormat(initialFormat);
       setScope('all');
       setSelectedIds(new Set(guide.steps.map((s) => s.id)));
+      setCopiedMd(false);
     }
   }, [open, initialFormat, guide.steps]);
 
@@ -51,10 +53,27 @@ export function ExportModal({open, onOpenChange, guide, initialFormat}: ExportMo
     });
   };
 
-  const handleExport = async () => {
-    const chosenSteps =
-      scope === 'all' ? guide.steps : guide.steps.filter((s) => selectedIds.has(s.id));
+  const chosenSteps =
+    scope === 'all' ? guide.steps : guide.steps.filter((s) => selectedIds.has(s.id));
 
+  const handleCopyMarkdown = async () => {
+    if (chosenSteps.length === 0) {
+      toast.error('Select at least one step to copy.');
+      return;
+    }
+    try {
+      const sorted = chosenSteps.slice().sort((a, b) => a.order - b.order);
+      const {markdown} = await buildMarkdownContent(guide, sorted, 'clipboard');
+      await navigator.clipboard.writeText(markdown);
+      setCopiedMd(true);
+      toast.success('Markdown copied to clipboard.');
+      window.setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      toast.error('Could not access clipboard. Use Export MARKDOWN instead.');
+    }
+  };
+
+  const handleExport = async () => {
     if (chosenSteps.length === 0) {
       toast.error('Select at least one step to export.');
       return;
@@ -188,7 +207,17 @@ export function ExportModal({open, onOpenChange, guide, initialFormat}: ExportMo
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleExport} disabled={exporting}>
+          {format === 'markdown' && (
+            <Button
+              variant="outline"
+              onClick={handleCopyMarkdown}
+              disabled={exporting || chosenSteps.length === 0}
+            >
+              {copiedMd ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copiedMd ? 'Copied' : 'Copy Markdown'}
+            </Button>
+          )}
+          <Button onClick={handleExport} disabled={exporting || chosenSteps.length === 0}>
             <Download className="h-4 w-4" />
             {exporting ? 'Generating…' : `Export ${format.toUpperCase()}`}
           </Button>

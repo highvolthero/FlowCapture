@@ -22,10 +22,16 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+function getImageExt(dataUrl: string): string {
+  if (/^data:image\/png[;,]/i.test(dataUrl)) return 'png';
+  if (/^data:image\/webp[;,]/i.test(dataUrl)) return 'webp';
+  return 'jpg';
+}
+
 export async function buildMarkdownContent(
   guide: Guide,
   steps: Step[],
-  imageMode: 'folder' | 'inline'
+  imageMode: 'folder' | 'inline' | 'clipboard'
 ): Promise<{markdown: string; images: Array<{filename: string; bytes: Uint8Array}>}> {
   const lines: string[] = [];
   const images: Array<{filename: string; bytes: Uint8Array}> = [];
@@ -64,11 +70,12 @@ export async function buildMarkdownContent(
       lines.push('');
     }
 
-    if (step.screenshot) {
+    if (step.screenshot && imageMode !== 'clipboard') {
       const rendered = await renderStepForExport(step);
       if (rendered) {
         if (imageMode === 'folder') {
-          const filename = `images/step-${num}.jpg`;
+          const ext = getImageExt(rendered);
+          const filename = `images/step-${num}.${ext}`;
           images.push({filename, bytes: dataUrlToUint8Array(rendered)});
           lines.push(`![Step ${num}](${filename})`);
           lines.push('');
@@ -107,7 +114,7 @@ export async function exportGuideToMarkdown(
     a.href = url;
     a.download = `${slug}-markdown.zip`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     return;
   }
 
@@ -118,5 +125,5 @@ export async function exportGuideToMarkdown(
   a.href = url;
   a.download = `${slug}.md`;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }

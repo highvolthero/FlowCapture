@@ -146,7 +146,11 @@ export default defineConfig(() => {
           // Package ready-to-load Chrome extension zip
           const zip = new JSZip();
           addDirToZip(zip, distDir, distDir);
-          const zipBuffer = await zip.generateAsync({type: 'nodebuffer'});
+          const zipBuffer = await zip.generateAsync({
+            type: 'nodebuffer',
+            compression: 'DEFLATE',
+            compressionOptions: {level: 6},
+          });
           fs.writeFileSync(path.join(distDir, 'flowcapture-extension.zip'), zipBuffer);
         },
       },
@@ -157,9 +161,13 @@ export default defineConfig(() => {
           server.middlewares.use('/flowcapture-extension.zip', (_req, res, next) => {
             const zipPath = path.resolve(__dirname, 'dist/flowcapture-extension.zip');
             if (fs.existsSync(zipPath)) {
+              const data = fs.readFileSync(zipPath);
+              res.statusCode = 200;
               res.setHeader('Content-Type', 'application/zip');
+              res.setHeader('Content-Length', String(data.length));
+              res.setHeader('Cache-Control', 'no-store');
               res.setHeader('Content-Disposition', 'attachment; filename="flowcapture-extension.zip"');
-              res.end(fs.readFileSync(zipPath));
+              res.end(data);
               return;
             }
             next();

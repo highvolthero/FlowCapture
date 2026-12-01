@@ -1,5 +1,5 @@
 import {ArrowLeft, Download, Moon, Plus, Redo2, Star, Sun, Undo2} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {Button} from '../components/ui/button';
 import {Input} from '../components/ui/input';
@@ -39,18 +39,24 @@ export function GuideEditor({
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>(defaultExportFormat);
   const [saving, setSaving] = useState(false);
+  const lastSavedRef = useRef<Guide>(initialGuide);
 
   // Sync when switching to a different guide
   useEffect(() => {
     reset(initialGuide);
+    lastSavedRef.current = initialGuide;
     setSelectedStepId(initialGuide.steps[0]?.id ?? null);
   }, [initialGuide.id, reset]);
 
-  // Debounced autosave to IndexedDB whenever guide mutates
+  // Debounced autosave to IndexedDB only when guide actually changed
   useEffect(() => {
+    if (guide === lastSavedRef.current) {
+      return;
+    }
     const timer = window.setTimeout(async () => {
       setSaving(true);
       await onSaveGuide(guide);
+      lastSavedRef.current = guide;
       setSaving(false);
     }, 280);
     return () => window.clearTimeout(timer);
@@ -65,13 +71,17 @@ export function GuideEditor({
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
       if (isTextInput) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
           redo();
         } else {
           undo();
         }
+      } else if ((e.metaKey || e.ctrlKey) && key === 'y') {
+        e.preventDefault();
+        redo();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -134,12 +144,14 @@ export function GuideEditor({
   };
 
   const handleDeleteStep = (stepId: string) => {
+    const deletedIndex = guide.steps.findIndex((s) => s.id === stepId);
     const nextSteps = guide.steps
       .filter((s) => s.id !== stepId)
       .map((s, i) => ({...s, order: i + 1}));
     setGuide((prev) => ({...prev, steps: nextSteps}));
     if (selectedStepId === stepId) {
-      setSelectedStepId(nextSteps[0]?.id ?? null);
+      const fallbackIdx = deletedIndex >= 0 ? Math.min(deletedIndex, nextSteps.length - 1) : 0;
+      setSelectedStepId(nextSteps[fallbackIdx]?.id ?? null);
     }
     toast.success('Step deleted.');
   };
@@ -154,7 +166,22 @@ export function GuideEditor({
     }));
   };
 
+  const flushUnsaved = async () => {
+    if (guide !== lastSavedRef.current) {
+      setSaving(true);
+      await onSaveGuide(guide);
+      lastSavedRef.current = guide;
+      setSaving(false);
+    }
+  };
+
+  const handleBack = async () => {
+    await flushUnsaved();
+    onBack();
+  };
+
   const openExport = (format: ExportFormat) => {
+    void flushUnsaved();
     setExportFormat(format);
     setExportOpen(true);
   };
@@ -164,7 +191,7 @@ export function GuideEditor({
       {/* Top Editor Header */}
       <header className="h-14 shrink-0 border-b border-border bg-background px-4 flex items-center justify-between gap-6">
         <div className="flex items-center gap-3 min-w-0">
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+          <Button variant="ghost" size="sm" onClick={handleBack} className="gap-1.5">
             <ArrowLeft className="h-4 w-4" />
             All Guides
           </Button>

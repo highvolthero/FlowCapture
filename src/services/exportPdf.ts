@@ -11,6 +11,36 @@ function getImageDimensions(dataUrl: string): Promise<{width: number; height: nu
   });
 }
 
+function getPdfImageFormat(dataUrl: string): 'PNG' | 'JPEG' | null {
+  if (/^data:image\/png[;,]/i.test(dataUrl)) return 'PNG';
+  if (/^data:image\/jpe?g[;,]/i.test(dataUrl)) return 'JPEG';
+  return null;
+}
+
+async function normalizeForPdf(dataUrl: string): Promise<{dataUrl: string; format: 'PNG' | 'JPEG'}> {
+  const detected = getPdfImageFormat(dataUrl);
+  if (detected) {
+    return {dataUrl, format: detected};
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || 1280;
+      canvas.height = img.naturalHeight || 720;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0);
+        resolve({dataUrl: canvas.toDataURL('image/jpeg', 0.92), format: 'JPEG'});
+        return;
+      }
+      resolve({dataUrl, format: 'JPEG'});
+    };
+    img.onerror = () => resolve({dataUrl, format: 'JPEG'});
+    img.src = dataUrl;
+  });
+}
+
 function safeFileSlug(title: string): string {
   return (
     title
@@ -81,12 +111,16 @@ export async function exportGuideToPdf(guide: Guide, selectedSteps?: Step[]): Pr
       : [];
 
     let imgData: string | null = null;
+    let imgFormat: 'PNG' | 'JPEG' = 'JPEG';
     let imgDrawW = 0;
     let imgDrawH = 0;
 
     if (step.screenshot) {
-      imgData = await renderStepForExport(step);
-      if (imgData) {
+      const rendered = await renderStepForExport(step);
+      if (rendered) {
+        const normalized = await normalizeForPdf(rendered);
+        imgData = normalized.dataUrl;
+        imgFormat = normalized.format;
         const dims = await getImageDimensions(imgData);
         const aspect = dims.height / dims.width;
         imgDrawW = contentW;
@@ -126,9 +160,10 @@ export async function exportGuideToPdf(guide: Guide, selectedSteps?: Step[]): Pr
 
     // Annotated screenshot
     if (imgData) {
+      const imgDrawX = marginX + (contentW - imgDrawW) / 2;
       doc.setDrawColor(226, 232, 240);
-      doc.rect(marginX, cursorY, imgDrawW, imgDrawH);
-      doc.addImage(imgData, 'JPEG', marginX, cursorY, imgDrawW, imgDrawH);
+      doc.rect(imgDrawX, cursorY, imgDrawW, imgDrawH);
+      doc.addImage(imgData, imgFormat, imgDrawX, cursorY, imgDrawW, imgDrawH);
       cursorY += imgDrawH + 22;
     } else {
       cursorY += 10;

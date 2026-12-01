@@ -210,5 +210,5 @@ export async function exportGuideToHtml(guide: Guide, selectedSteps?: Step[]): P
   a.href = url;
   a.download = `${safeFileSlug(guide.title)}.html`;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }

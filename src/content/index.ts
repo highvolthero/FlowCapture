@@ -26,6 +26,7 @@ declare global {
   let currentSettings: AppSettings = {...DEFAULT_SETTINGS};
   let widgetHost: HTMLDivElement | null = null;
   let timerInterval: number | null = null;
+  let dragAbort: AbortController | null = null;
   let hiddenForScreenshot = false;
 
   const inputDebounceMap = new WeakMap<Element, number>();
@@ -64,6 +65,10 @@ declare global {
     if (timerInterval !== null) {
       window.clearInterval(timerInterval);
       timerInterval = null;
+    }
+    if (dragAbort) {
+      dragAbort.abort();
+      dragAbort = null;
     }
     if (widgetHost) {
       widgetHost.remove();
@@ -176,30 +181,44 @@ declare global {
 
       const dragHandle = shadow.getElementById('fc-drag-handle');
       if (dragHandle && widgetHost) {
+        dragAbort = new AbortController();
+        const {signal} = dragAbort;
         let dragging = false;
         let offsetX = 0;
         let offsetY = 0;
-        dragHandle.addEventListener('mousedown', (e) => {
-          if (!widgetHost) return;
-          dragging = true;
-          const rect = widgetHost.getBoundingClientRect();
-          offsetX = e.clientX - rect.left;
-          offsetY = e.clientY - rect.top;
-          widgetHost.style.right = 'auto';
-          widgetHost.style.bottom = 'auto';
-          widgetHost.style.left = `${rect.left}px`;
-          widgetHost.style.top = `${rect.top}px`;
-        });
-        window.addEventListener('mousemove', (e) => {
-          if (!dragging || !widgetHost) return;
-          const x = Math.max(8, Math.min(window.innerWidth - widgetHost.offsetWidth - 8, e.clientX - offsetX));
-          const y = Math.max(8, Math.min(window.innerHeight - widgetHost.offsetHeight - 8, e.clientY - offsetY));
-          widgetHost.style.left = `${x}px`;
-          widgetHost.style.top = `${y}px`;
-        });
-        window.addEventListener('mouseup', () => {
-          dragging = false;
-        });
+        dragHandle.addEventListener(
+          'mousedown',
+          (e) => {
+            if (!widgetHost) return;
+            dragging = true;
+            const rect = widgetHost.getBoundingClientRect();
+            offsetX = e.clientX - rect.left;
+            offsetY = e.clientY - rect.top;
+            widgetHost.style.right = 'auto';
+            widgetHost.style.bottom = 'auto';
+            widgetHost.style.left = `${rect.left}px`;
+            widgetHost.style.top = `${rect.top}px`;
+          },
+          {signal}
+        );
+        window.addEventListener(
+          'mousemove',
+          (e) => {
+            if (!dragging || !widgetHost) return;
+            const x = Math.max(8, Math.min(window.innerWidth - widgetHost.offsetWidth - 8, e.clientX - offsetX));
+            const y = Math.max(8, Math.min(window.innerHeight - widgetHost.offsetHeight - 8, e.clientY - offsetY));
+            widgetHost.style.left = `${x}px`;
+            widgetHost.style.top = `${y}px`;
+          },
+          {signal}
+        );
+        window.addEventListener(
+          'mouseup',
+          () => {
+            dragging = false;
+          },
+          {signal}
+        );
       }
 
       const toggleBtn = shadow.getElementById('fc-toggle-btn');
@@ -298,6 +317,15 @@ declare global {
       const el = findInteractiveTarget(event.target);
       if (!el) return;
 
+      if (el instanceof HTMLLabelElement && el.control) {
+        const ctrl = el.control;
+        if (ctrl instanceof HTMLSelectElement || ctrl instanceof HTMLTextAreaElement) return;
+        if (ctrl instanceof HTMLInputElement) {
+          const ctrlType = (ctrl.type || 'text').toLowerCase();
+          if (ctrlType !== 'submit' && ctrlType !== 'button' && ctrlType !== 'reset') return;
+        }
+      }
+
       if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return;
       if (el instanceof HTMLInputElement) {
         const type = (el.type || 'text').toLowerCase();
@@ -330,12 +358,20 @@ declare global {
     (event) => {
       if (currentSession.status !== 'recording' || isWidgetEvent(event)) return;
       const target = event.target;
-      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      const isNativeInput =
+        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      const isContentEditable =
+        !isNativeInput && target instanceof HTMLElement && target.isContentEditable;
+
+      if (!isNativeInput && !isContentEditable) {
         return;
       }
-      const inputType = target instanceof HTMLInputElement ? (target.type || 'text').toLowerCase() : 'textarea';
-      if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') {
-        return;
+
+      if (target instanceof HTMLInputElement) {
+        const inputType = (target.type || 'text').toLowerCase();
+        if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') {
+          return;
+        }
       }
 
       const existingTimer = inputDebounceMap.get(target);
@@ -347,9 +383,13 @@ declare global {
         inputDebounceMap.delete(target);
         if (currentSession.status !== 'recording') return;
 
+        const rawValue = isNativeInput
+          ? (target as HTMLInputElement | HTMLTextAreaElement).value
+          : (target as HTMLElement).innerText || '';
+
         const {safeValue, redacted} = getSafeInputPreview(
           target,
-          target.value,
+          rawValue,
           currentSettings.autoRedactSensitive
         );
         const selector = buildSemanticSelector(target);
@@ -359,7 +399,7 @@ declare global {
           pageTitle: document.title,
           timestamp: Date.now(),
           elementLabel: getAccessibleLabel(target),
-          elementType: getElementTypeDescription(target),
+          elementType: isContentEditable ? 'rich text field' : getElementTypeDescription(target),
           elementSelector: selector,
           elementBounds: getNormalizedElementBounds(target),
           containerContext: getContainerContext(target),

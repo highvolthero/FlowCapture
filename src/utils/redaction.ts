@@ -48,7 +48,12 @@ const VALUE_SECRET_PATTERNS = [
 ];
 
 export function isSensitiveElement(el: Element): boolean {
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+  const isFormControl =
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement;
+  const isEditable = el instanceof HTMLElement && el.isContentEditable;
+  if (!isFormControl && !isEditable) {
     return false;
   }
 

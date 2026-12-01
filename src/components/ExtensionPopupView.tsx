@@ -97,8 +97,12 @@ export function ExtensionPopupView({
       return;
     }
     if (inExtension) {
-      const url = `${chrome.runtime.getURL('dashboard.html')}#settings`;
-      await chrome.tabs.create({url});
+      await new Promise<void>((resolve) => {
+        chrome.runtime.sendMessage({type: 'OPEN_DASHBOARD', section: 'settings'}, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      });
       window.close();
     }
   };
@@ -174,7 +178,9 @@ export function ExtensionPopupView({
               <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums font-mono">
                 <span>{formattedTime}</span>
                 <span aria-hidden="true">·</span>
-                <span>{session.stepCount} steps</span>
+                <span>
+                  {session.stepCount} {session.stepCount === 1 ? 'step' : 'steps'}
+                </span>
               </div>
             </div>
 
@@ -243,7 +249,7 @@ export function ExtensionPopupView({
             <FileText className="h-5 w-5 text-muted-foreground mx-auto mb-1.5" />
             <p className="text-xs font-medium text-foreground">No recordings yet</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Start a recording on any standard web page to create your first guide.
+              Start a recording on any browser tab to create your first guide.
             </p>
           </div>
         ) : (
