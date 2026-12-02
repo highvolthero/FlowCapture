@@ -191,13 +191,15 @@ async function handleResumeRecording(): Promise<RuntimeResponse<RecordingSession
   return {ok: true, data: updated};
 }
 
-async function openDashboardTab(guideId?: string, section?: 'settings'): Promise<void> {
+async function openDashboardTab(guideId?: string, section?: 'settings' | 'feedback'): Promise<void> {
   const baseUrl = chrome.runtime.getURL('dashboard.html');
   const hash = guideId
     ? `#guide=${encodeURIComponent(guideId)}`
     : section === 'settings'
       ? '#settings'
-      : '';
+      : section === 'feedback'
+        ? '#feedback'
+        : '';
   const url = `${baseUrl}${hash}`;
   const existingTabs = await chrome.tabs.query({url: `${baseUrl}*`});
   if (existingTabs.length > 0 && existingTabs[0].id) {
@@ -331,9 +333,9 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateActionBadge(session);
 });
 
-// Track navigations during active or paused recording
+// Track page loads and SPA route transitions during active or paused recording
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== 'complete' || tab.incognito) {
+  if ((changeInfo.status !== 'complete' && !changeInfo.url) || tab.incognito) {
     return;
   }
   const session = await getSession();

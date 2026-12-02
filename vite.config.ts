@@ -84,6 +84,10 @@ export default defineConfig(() => {
           if (!fs.existsSync(distDir)) {
             fs.mkdirSync(distDir, {recursive: true});
           }
+          const aistudioAssets = path.join(distDir, 'assets', 'aistudio');
+          if (fs.existsSync(aistudioAssets)) {
+            fs.rmSync(aistudioAssets, {recursive: true, force: true});
+          }
 
           // Copy root manifest.json into dist/
           const rootManifest = path.resolve(__dirname, 'manifest.json');

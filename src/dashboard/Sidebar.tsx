@@ -1,6 +1,7 @@
 import {
   Clock,
   FolderOpen,
+  MessageSquarePlus,
   Moon,
   PanelTop,
   Settings,
@@ -26,6 +27,7 @@ interface SidebarProps {
   onToggleTheme: () => void;
   onOpenPopupPreview: () => void;
   onOpenInstallHelp: () => void;
+  onOpenFeedback: () => void;
   isExtension: boolean;
 }
 
@@ -37,6 +39,7 @@ export function Sidebar({
   onToggleTheme,
   onOpenPopupPreview,
   onOpenInstallHelp,
+  onOpenFeedback,
   isExtension,
 }: SidebarProps) {
   const navItems: Array<{
@@ -90,6 +93,16 @@ export function Sidebar({
       </div>
 
       <div className="p-4 border-t border-border space-y-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full justify-start gap-2"
+          onClick={onOpenFeedback}
+        >
+          <MessageSquarePlus className="h-4 w-4 text-primary" />
+          Send Feedback
+        </Button>
+
         {!isExtension && (
           <>
             <Button
@@ -126,6 +139,18 @@ export function Sidebar({
               <Moon className="h-4 w-4 text-muted-foreground" />
             )}
           </Button>
+        </div>
+
+        <div className="px-2 pt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+          <span>v1.0.0 · MIT</span>
+          <a
+            href="https://github.com/highvolthero/FlowCapture"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-foreground transition-colors"
+          >
+            by highvolthero
+          </a>
         </div>
       </div>
     </aside>

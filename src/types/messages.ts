@@ -25,7 +25,7 @@ export type RuntimeMessage =
   | {type: 'PAUSE_RECORDING'}
   | {type: 'RESUME_RECORDING'}
   | {type: 'STOP_RECORDING'; openDashboard?: boolean}
-  | {type: 'OPEN_DASHBOARD'; guideId?: string; section?: 'settings'}
+  | {type: 'OPEN_DASHBOARD'; guideId?: string; section?: 'settings' | 'feedback'}
   | {type: 'CAPTURE_EVENT'; payload: CapturedEventPayload}
   | {type: 'RETAKE_SCREENSHOT'; guideId: string; stepId: string}
   | {type: 'SESSION_UPDATED'; session: RecordingSession}

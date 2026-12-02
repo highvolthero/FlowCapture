@@ -3,6 +3,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {Toaster, toast} from 'sonner';
 import {ChromeInstallModal} from '../components/ChromeInstallModal';
 import {ExtensionPopupView} from '../components/ExtensionPopupView';
+import {FeedbackModal} from '../components/FeedbackModal';
 import {Button} from '../components/ui/button';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '../components/ui/dialog';
 import {Input} from '../components/ui/input';
@@ -20,15 +21,26 @@ import {GuideGrid} from './GuideGrid';
 import {SettingsView} from './SettingsView';
 import {Sidebar, type DashboardSection} from './Sidebar';
 
-function parseHashState(): {guideId: string | null; section: DashboardSection} {
+function parseHashState(): {
+  guideId: string | null;
+  section: DashboardSection;
+  openFeedback: boolean;
+} {
   const hash = window.location.hash || '';
   if (hash.startsWith('#guide=')) {
-    return {guideId: decodeURIComponent(hash.slice('#guide='.length)), section: 'all'};
+    return {
+      guideId: decodeURIComponent(hash.slice('#guide='.length)),
+      section: 'all',
+      openFeedback: false,
+    };
   }
   if (hash === '#settings') {
-    return {guideId: null, section: 'settings'};
+    return {guideId: null, section: 'settings', openFeedback: false};
   }
-  return {guideId: null, section: 'all'};
+  if (hash === '#feedback') {
+    return {guideId: null, section: 'all', openFeedback: true};
+  }
+  return {guideId: null, section: 'all', openFeedback: false};
 }
 
 export function DashboardApp() {
@@ -53,6 +65,7 @@ export function DashboardApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [popupPreviewOpen, setPopupPreviewOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(initial.openFeedback);
   const [fallbackGuide, setFallbackGuide] = useState<Guide | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -64,6 +77,9 @@ export function DashboardApp() {
       const parsed = parseHashState();
       setActiveGuideId(parsed.guideId);
       setFallbackGuide(null);
+      if (parsed.openFeedback) {
+        setFeedbackOpen(true);
+      }
       if (parsed.section === 'settings') {
         setActiveSection('settings');
       } else if (!parsed.guideId && window.location.hash === '') {
@@ -234,6 +250,7 @@ export function DashboardApp() {
         onToggleTheme={toggleTheme}
         onOpenPopupPreview={() => setPopupPreviewOpen(true)}
         onOpenInstallHelp={() => setInstallModalOpen(true)}
+        onOpenFeedback={() => setFeedbackOpen(true)}
         isExtension={inExtension}
       />
 
@@ -309,6 +326,7 @@ export function DashboardApp() {
               onUpdateSettings={updateSettings}
               onWipeAllData={wipeAllGuides}
               onImportComplete={refresh}
+              onOpenFeedback={() => setFeedbackOpen(true)}
               guideCount={guides.length}
             />
           ) : (
@@ -427,6 +445,10 @@ export function DashboardApp() {
                   setActiveSection('settings');
                   window.location.hash = '#settings';
                 }}
+                onOpenFeedback={() => {
+                  setPopupPreviewOpen(false);
+                  setFeedbackOpen(true);
+                }}
                 onOpenInstallHelp={() => {
                   setPopupPreviewOpen(false);
                   setInstallModalOpen(true);
@@ -441,6 +463,16 @@ export function DashboardApp() {
         open={installModalOpen}
         onOpenChange={setInstallModalOpen}
         onCreateManualGuide={handleCreateManual}
+      />
+
+      <FeedbackModal
+        open={feedbackOpen}
+        onOpenChange={(nextOpen) => {
+          setFeedbackOpen(nextOpen);
+          if (!nextOpen && window.location.hash === '#feedback') {
+            window.location.hash = '';
+          }
+        }}
       />
 
       <Toaster position="bottom-right" richColors />

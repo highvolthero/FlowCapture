@@ -174,6 +174,7 @@ declare global {
             <span class="fc-steps" id="fc-steps">0 steps</span>
           </div>
           <span class="fc-divider"></span>
+          <button class="fc-btn" id="fc-snap-btn" type="button" title="Capture current screen as a step">+ Step</button>
           <button class="fc-btn" id="fc-toggle-btn" type="button">Pause</button>
           <button class="fc-btn fc-stop" id="fc-stop-btn" type="button">Stop</button>
         </div>
@@ -221,14 +222,31 @@ declare global {
         );
       }
 
+      const snapBtn = shadow.getElementById('fc-snap-btn') as HTMLButtonElement | null;
       const toggleBtn = shadow.getElementById('fc-toggle-btn');
       const stopBtn = shadow.getElementById('fc-stop-btn');
 
       // Stop propagation on mousedown/pointerdown so host page listeners never swallow clicks
-      for (const btn of [toggleBtn, stopBtn]) {
+      for (const btn of [snapBtn, toggleBtn, stopBtn]) {
         btn?.addEventListener('mousedown', (e) => e.stopPropagation());
         btn?.addEventListener('pointerdown', (e) => e.stopPropagation());
       }
+
+      snapBtn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (currentSession.status !== 'recording') return;
+        emitCapturedEvent({
+          actionType: 'manual',
+          url: window.location.href,
+          pageTitle: document.title,
+          timestamp: Date.now(),
+          elementLabel: document.title ? `Review "${document.title.slice(0, 60)}"` : 'Capture current screen',
+          elementType: 'screen',
+          elementSelector: 'document',
+          sensitiveDataRedacted: false,
+        });
+      });
 
       toggleBtn?.addEventListener('click', (e) => {
         e.preventDefault();
@@ -285,6 +303,7 @@ declare global {
     const timer = shadow.getElementById('fc-timer');
     const steps = shadow.getElementById('fc-steps');
     const toggleBtn = shadow.getElementById('fc-toggle-btn');
+    const snapBtn = shadow.getElementById('fc-snap-btn') as HTMLButtonElement | null;
 
     const isPaused = currentSession.status === 'paused';
     dot?.classList.toggle('paused', isPaused);
@@ -295,6 +314,7 @@ declare global {
       steps.textContent = `${count} ${count === 1 ? 'step' : 'steps'}`;
     }
     if (toggleBtn) toggleBtn.textContent = isPaused ? 'Resume' : 'Pause';
+    if (snapBtn) snapBtn.disabled = isPaused;
   }
 
   function emitCapturedEvent(payload: CapturedEventPayload): void {

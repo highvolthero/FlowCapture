@@ -52,6 +52,17 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
   const [textDraft, setTextDraft] = useState<{x: number; y: number; value: string} | null>(null);
   const [retaking, setRetaking] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | null>(null);
+  const [movingAnn, setMovingAnn] = useState<{
+    id: string;
+    startPtX: number;
+    startPtY: number;
+    origX: number;
+    origY: number;
+    currentX: number;
+    currentY: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,6 +74,7 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
   useEffect(() => {
     setSelectedAnnId(null);
     setDrag(null);
+    setMovingAnn(null);
     setPendingCrop(null);
     setTextDraft(null);
     setNaturalSize(null);
@@ -96,6 +108,24 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
     };
   };
 
+  const beginMoveAnnotation = (e: React.MouseEvent, ann: Annotation) => {
+    if (tool !== 'select') return;
+    e.stopPropagation();
+    setSelectedAnnId(ann.id);
+    const pt = getRelativeCoords(e);
+    setMovingAnn({
+      id: ann.id,
+      startPtX: pt.x,
+      startPtY: pt.y,
+      origX: ann.coordinates.x,
+      origY: ann.coordinates.y,
+      currentX: ann.coordinates.x,
+      currentY: ann.coordinates.y,
+      width: ann.coordinates.width ?? 0,
+      height: ann.coordinates.height ?? 0,
+    });
+  };
+
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!step.screenshot) return;
     if (tool === 'select') {
@@ -113,12 +143,36 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if (movingAnn) {
+      const pt = getRelativeCoords(e);
+      const dx = pt.x - movingAnn.startPtX;
+      const dy = pt.y - movingAnn.startPtY;
+      const maxX = Math.max(0, 1 - movingAnn.width);
+      const maxY = Math.max(0, 1 - movingAnn.height);
+      const nx = Math.max(0, Math.min(maxX, movingAnn.origX + dx));
+      const ny = Math.max(0, Math.min(maxY, movingAnn.origY + dy));
+      setMovingAnn((prev) => (prev ? {...prev, currentX: nx, currentY: ny} : null));
+      return;
+    }
     if (!drag) return;
     const pt = getRelativeCoords(e);
     setDrag((prev) => (prev ? {...prev, currentX: pt.x, currentY: pt.y} : null));
   };
 
   const handleMouseUp = () => {
+    if (movingAnn) {
+      if (movingAnn.currentX !== movingAnn.origX || movingAnn.currentY !== movingAnn.origY) {
+        onUpdateStep({
+          annotations: annotations.map((a) =>
+            a.id === movingAnn.id
+              ? {...a, coordinates: {...a.coordinates, x: movingAnn.currentX, y: movingAnn.currentY}}
+              : a
+          ),
+        });
+      }
+      setMovingAnn(null);
+      return;
+    }
     if (!drag) return;
     const x = Math.min(drag.startX, drag.currentX);
     const y = Math.min(drag.startY, drag.currentY);
@@ -409,7 +463,7 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
             ))}
           </div>
 
-          {selectedAnnId && (
+          {selectedAnnId ? (
             <Button
               type="button"
               variant="outline"
@@ -420,6 +474,23 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
               <Trash2 className="h-3.5 w-3.5" />
               Delete Mark
             </Button>
+          ) : (
+            annotations.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  onUpdateStep({annotations: []});
+                  setSelectedAnnId(null);
+                  toast.success('Cleared annotations from this step.');
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Marks
+              </Button>
+            )
           )}
 
           {activeCrop && (
@@ -546,19 +617,16 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
           {/* Blur & Highlight Layers */}
           {annotations.map((ann) => {
             const isSelected = selectedAnnId === ann.id;
+            const posX = movingAnn && movingAnn.id === ann.id ? movingAnn.currentX : ann.coordinates.x;
+            const posY = movingAnn && movingAnn.id === ann.id ? movingAnn.currentY : ann.coordinates.y;
             if (ann.type === 'blur') {
               return (
                 <div
                   key={ann.id}
-                  onMouseDown={(e) => {
-                    if (tool === 'select') {
-                      e.stopPropagation();
-                      setSelectedAnnId(ann.id);
-                    }
-                  }}
+                  onMouseDown={(e) => beginMoveAnnotation(e, ann)}
                   style={{
-                    left: `${ann.coordinates.x * 100}%`,
-                    top: `${ann.coordinates.y * 100}%`,
+                    left: `${posX * 100}%`,
+                    top: `${posY * 100}%`,
                     width: `${(ann.coordinates.width ?? 0.1) * 100}%`,
                     height: `${(ann.coordinates.height ?? 0.06) * 100}%`,
                     backdropFilter: 'blur(10px)',
@@ -566,7 +634,7 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
                   className={cn(
                     'absolute rounded bg-slate-900/20 border transition-shadow',
                     isSelected ? 'border-primary ring-2 ring-primary/50' : 'border-white/40',
-                    tool === 'select' && 'cursor-pointer'
+                    tool === 'select' && 'cursor-move'
                   )}
                 />
               );
@@ -575,15 +643,10 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
               return (
                 <div
                   key={ann.id}
-                  onMouseDown={(e) => {
-                    if (tool === 'select') {
-                      e.stopPropagation();
-                      setSelectedAnnId(ann.id);
-                    }
-                  }}
+                  onMouseDown={(e) => beginMoveAnnotation(e, ann)}
                   style={{
-                    left: `${ann.coordinates.x * 100}%`,
-                    top: `${ann.coordinates.y * 100}%`,
+                    left: `${posX * 100}%`,
+                    top: `${posY * 100}%`,
                     width: `${(ann.coordinates.width ?? 0.12) * 100}%`,
                     height: `${(ann.coordinates.height ?? 0.08) * 100}%`,
                     borderColor: ann.colour,
@@ -592,7 +655,7 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
                   className={cn(
                     'absolute rounded-lg border-[3px]',
                     isSelected && 'ring-2 ring-white shadow-md',
-                    tool === 'select' && 'cursor-pointer'
+                    tool === 'select' && 'cursor-move'
                   )}
                 />
               );
@@ -601,21 +664,16 @@ export function ScreenshotCanvas({guideId, step, onUpdateStep}: ScreenshotCanvas
               return (
                 <div
                   key={ann.id}
-                  onMouseDown={(e) => {
-                    if (tool === 'select') {
-                      e.stopPropagation();
-                      setSelectedAnnId(ann.id);
-                    }
-                  }}
+                  onMouseDown={(e) => beginMoveAnnotation(e, ann)}
                   style={{
-                    left: `${ann.coordinates.x * 100}%`,
-                    top: `${ann.coordinates.y * 100}%`,
+                    left: `${posX * 100}%`,
+                    top: `${posY * 100}%`,
                     backgroundColor: ann.colour,
                   }}
                   className={cn(
                     'absolute rounded-lg px-2.5 py-1 text-xs font-semibold text-white shadow-md',
                     isSelected && 'ring-2 ring-white',
-                    tool === 'select' && 'cursor-pointer'
+                    tool === 'select' && 'cursor-move'
                   )}
                 >
                   {ann.content}

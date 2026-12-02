@@ -1,14 +1,26 @@
 {
-  "name": "react-example",
-  "private": true,
-  "version": "0.0.0",
+  "name": "flowcapture",
+  "version": "1.0.0",
+  "description": "Free, open-source, privacy-first Chrome Extension (MV3) for local workflow documentation.",
+  "author": "highvolthero (https://github.com/highvolthero)",
+  "license": "MIT",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/highvolthero/FlowCapture.git"
+  },
+  "homepage": "https://github.com/highvolthero/FlowCapture",
+  "bugs": {
+    "url": "https://github.com/highvolthero/FlowCapture/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx tests/run.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

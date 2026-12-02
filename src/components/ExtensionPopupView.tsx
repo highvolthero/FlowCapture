@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   CircleDot,
   FileText,
+  MessageSquarePlus,
   Pause,
   Play,
   Settings,
@@ -25,6 +26,7 @@ import {Button} from './ui/button';
 interface ExtensionPopupViewProps {
   onOpenGuide?: (guideId: string) => void;
   onOpenSettings?: () => void;
+  onOpenFeedback?: () => void;
   onOpenInstallHelp?: () => void;
   compact?: boolean;
 }
@@ -32,6 +34,7 @@ interface ExtensionPopupViewProps {
 export function ExtensionPopupView({
   onOpenGuide,
   onOpenSettings,
+  onOpenFeedback,
   onOpenInstallHelp,
 }: ExtensionPopupViewProps) {
   const {guides, loading} = useGuides(false);
@@ -107,6 +110,22 @@ export function ExtensionPopupView({
     }
   };
 
+  const handleOpenFeedback = async () => {
+    if (onOpenFeedback) {
+      onOpenFeedback();
+      return;
+    }
+    if (inExtension) {
+      await new Promise<void>((resolve) => {
+        chrome.runtime.sendMessage({type: 'OPEN_DASHBOARD', section: 'feedback'}, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      });
+      window.close();
+    }
+  };
+
   const handleSelectGuide = async (guideId: string) => {
     if (onOpenGuide) {
       onOpenGuide(guideId);
@@ -122,6 +141,15 @@ export function ExtensionPopupView({
       <div className="flex items-center justify-between px-4 py-3.5 border-b border-border">
         <Logo size="sm" />
         <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={handleOpenFeedback}
+            aria-label="Send Feedback"
+            title="Send Feedback"
+          >
+            <MessageSquarePlus className="h-4 w-4 text-muted-foreground" />
+          </Button>
           <Button
             variant="ghost"
             size="icon-sm"

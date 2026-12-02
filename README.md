@@ -1,44 +1,57 @@
-# FlowCapture — Personal Workflow Documentation Chrome Extension
+# FlowCapture — Free Open-Source Workflow Documentation Chrome Extension
 
-FlowCapture is a private, local-first Chrome Extension (Manifest V3) for recording browser workflows, capturing screenshots, generating step-by-step instructions, annotating/blurring sensitive details, and exporting guides to PDF, HTML, or Markdown.
+[![License: MIT](https://img.shields.io/badge/License-MIT-indigo.svg)](./LICENSE)
+
+Created and maintained by **[highvolthero](https://github.com/highvolthero)**.
+
+FlowCapture is a free, open-source, privacy-first Chrome Extension (Manifest V3) for recording browser workflows, automatically capturing screenshots, generating step-by-step instructions, annotating or blurring sensitive information, and exporting guides to PDF, HTML, or Markdown—all locally with zero accounts or cloud servers.
 
 ## Features
 
-- **Recording Engine**: Captures clicks, button/link interactions, text inputs, dropdown selections, checkboxes, radio buttons, form submissions, page navigation, and scrolling.
-- **Screenshot Capture**: Uses `chrome.tabs.captureVisibleTab` from the MV3 background service worker with smart deduplication, manual screenshot replacement/retake, and cropping.
-- **Privacy & Redaction**: Never captures passwords, payment card inputs, CVVs, SSNs, or auth tokens. Automatically masks detected sensitive fields and provides manual rectangle blur tools. Zero external servers or analytics.
-- **Floating Recording Widget**: Shadow DOM corner widget showing live recording status, elapsed time, step count, Pause/Resume, and Stop controls without interfering with page interactions.
-- **3-Pane Guide Editor**: Drag-and-drop step reordering, step duplication, manual steps, interactive vector arrows, highlights, text callouts, blur masks, cropping, and Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`).
-- **Local Persistence & Backups**: All guides and screenshots are stored locally in IndexedDB and `chrome.storage.local` (surviving service worker suspension and browser restarts), with JSON backup import/export.
-- **Exports**: Export complete guides or selected steps as **PDF**, self-contained **HTML**, or **Markdown** (bundled with step images in a `.zip`).
+- **Recording Engine**: Captures clicks, button/link interactions, text & `contenteditable` inputs, dropdown selections, checkboxes, radio buttons, form submissions, SPA route transitions, page loads, scrolling, and manual `+ Step` snapshots.
+- **Screenshot Capture**: Captures visible tabs cleanly via `chrome.tabs.captureVisibleTab` (hiding the floating widget automatically during capture) with configurable JPEG quality and smart deduplication.
+- **Privacy & Redaction**: Automatically skips Incognito windows, strips passwords, payment cards, CVVs, SSNs, and API/JWT tokens, and auto-blurs sensitive fields—plus manual rectangle blur tools. Read [PRIVACY.md](./PRIVACY.md) for details.
+- **Floating Recording Widget**: Shadow DOM corner widget with live timer, step counter, `+ Step` snapshot, Pause/Resume, and Stop controls.
+- **3-Pane Guide Editor**: Step reordering (drag-and-drop or up/down buttons), duplication, manual steps, draggable vector arrows/highlights/callouts/blurs, cropping, `Delete`/`Backspace` mark removal, and Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`).
+- **Local Storage & Backups**: Stored exclusively in local IndexedDB (`flowcapture_db`) and `chrome.storage.local`, with one-click JSON workspace backup export/import.
+- **Exports**: Export complete guides or selected steps as **PDF**, self-contained **HTML**, or **Markdown** (with bundled image ZIP or one-click clipboard copy).
 
-## Development & Building
+## Quick Start for Users (Install from ZIP)
+
+1. Download `flowcapture-extension.zip` from the latest [GitHub Release](https://github.com/highvolthero/FlowCapture/releases) (or build it locally with `npm run build`).
+2. Extract the ZIP archive into a folder.
+3. Open `chrome://extensions` in Chrome and toggle **Developer mode** on (top-right).
+4. Click **Load unpacked** and select the extracted folder.
+5. Pin **FlowCapture** from the Chrome extensions puzzle icon.
+
+## Development, Testing & Building
 
 ```bash
 # Install dependencies
 npm install
 
-# Run the Dashboard & Guide Editor in local web preview (http://localhost:3000)
+# Run the Dashboard & Guide Editor web preview (http://localhost:3000)
 npm run dev
 
 # Typecheck
 npm run lint
 
-# Build the Chrome Extension Manifest V3 package into dist/
+# Build the Chrome Extension MV3 package (dist/ + dist/flowcapture-extension.zip)
 npm run build
+
+# Run automated tests (verifies redaction, instructions, exports, and dist/ bundle)
+npm test
 ```
-
-## Loading the Unpacked Extension in Chrome
-
-1. Run `npm run build` to generate the `dist/` directory containing `manifest.json`, `background.js`, `content.js`, `popup.html`, `dashboard.html`, and `icons/`.
-2. Open Chrome and navigate to `chrome://extensions`.
-3. Enable **Developer mode** in the top-right corner.
-4. Click **Load unpacked** and select the `dist/` folder inside this repository.
-5. Pin **FlowCapture** from the Chrome toolbar puzzle menu.
 
 ## Keyboard Shortcuts
 
 - `Alt+Shift+R`: Start or stop recording on the active tab
 - `Alt+Shift+P`: Pause or resume an active recording
 
-Shortcuts can be customized anytime at `chrome://extensions/shortcuts`.
+Customize shortcuts anytime at `chrome://extensions/shortcuts`.
+
+## Contributing & License
+
+Contributions, bug reports, and feature ideas are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) and our [issue templates](https://github.com/highvolthero/FlowCapture/issues).
+
+Created by **[highvolthero](https://github.com/highvolthero)** · Released under the [MIT License](./LICENSE).

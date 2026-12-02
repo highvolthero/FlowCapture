@@ -1,4 +1,4 @@
-import {Download, Shield, Trash2, Upload} from 'lucide-react';
+import {Download, MessageSquarePlus, Shield, Trash2, Upload} from 'lucide-react';
 import {useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {ConfirmDialog} from '../components/ConfirmDialog';
@@ -20,6 +20,7 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onWipeAllData: () => Promise<void>;
   onImportComplete: () => Promise<void>;
+  onOpenFeedback: () => void;
   guideCount: number;
 }
 
@@ -28,6 +29,7 @@ export function SettingsView({
   onUpdateSettings,
   onWipeAllData,
   onImportComplete,
+  onOpenFeedback,
   guideCount,
 }: SettingsViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -100,6 +102,30 @@ export function SettingsView({
             checked={settings.deduplicateScreenshots}
             onCheckedChange={(checked) => onUpdateSettings({deduplicateScreenshots: checked})}
           />
+        </div>
+
+        <div className="p-5 flex items-center justify-between gap-6">
+          <div>
+            <div className="text-sm font-medium text-foreground">Screenshot quality</div>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              Balance image sharpness against local IndexedDB storage size.
+            </div>
+          </div>
+          <div className="w-40">
+            <Select
+              value={String(settings.screenshotQuality)}
+              onValueChange={(val) => onUpdateSettings({screenshotQuality: Number(val)})}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0.65">Compact (65%)</SelectItem>
+                <SelectItem value="0.75">Balanced (75%)</SelectItem>
+                <SelectItem value="0.9">Crisp (90%)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </section>
 
@@ -225,6 +251,22 @@ export function SettingsView({
           >
             <Trash2 className="h-4 w-4" />
             Delete All Data
+          </Button>
+        </div>
+      </section>
+
+      {/* Feedback */}
+      <section className="rounded-xl border border-border bg-background">
+        <div className="p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Feedback</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Share a bug report, site issue, or feature idea anonymously. No account, email, guides, or screenshots are ever included.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={onOpenFeedback}>
+            <MessageSquarePlus className="h-4 w-4" />
+            Send Anonymous Feedback
           </Button>
         </div>
       </section>
