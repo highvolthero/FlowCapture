@@ -1,10 +1,39 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {execFile} from 'child_process';
 import {build as esbuild, type Plugin} from 'esbuild';
 import fs from 'fs';
 import JSZip from 'jszip';
 import path from 'path';
 import {defineConfig, type ViteDevServer} from 'vite';
+
+let inFlightZipBuild: Promise<void> | null = null;
+
+function buildExtensionZipOnDemand(rootDir: string): Promise<void> {
+  if (inFlightZipBuild) {
+    return inFlightZipBuild;
+  }
+  const viteBin = path.resolve(rootDir, 'node_modules/vite/bin/vite.js');
+  inFlightZipBuild = new Promise<void>((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [viteBin, 'build'],
+      {
+        cwd: rootDir,
+        env: {...process.env, FLOWCAPTURE_BUILDING: '1'},
+      },
+      (err) => {
+        inFlightZipBuild = null;
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve();
+      }
+    );
+  });
+  return inFlightZipBuild;
+}
 
 const ignoreCssPlugin: Plugin = {
   name: 'ignore-css-imports',
@@ -143,7 +172,7 @@ export default defineConfig(() => {
             );
           }
 
-          // Package ready-to-load Chrome extension zip
+          // Package ready-to-load Chrome extension zip atomically
           const zip = new JSZip();
           addDirToZip(zip, distDir, distDir);
           const zipBuffer = await zip.generateAsync({
@@ -151,26 +180,50 @@ export default defineConfig(() => {
             compression: 'DEFLATE',
             compressionOptions: {level: 6},
           });
-          fs.writeFileSync(path.join(distDir, 'flowcapture-extension.zip'), zipBuffer);
+          const tmpZip = path.join(distDir, 'flowcapture-extension.zip.tmp');
+          const finalZip = path.join(distDir, 'flowcapture-extension.zip');
+          fs.writeFileSync(tmpZip, zipBuffer);
+          fs.renameSync(tmpZip, finalZip);
         },
       },
-      // Serve pre-built extension zip in dev mode
+      // Serve (and auto-build if missing after cold start) the extension zip in dev mode
       {
         name: 'serve-extension-zip-dev',
         configureServer(server: ViteDevServer) {
-          server.middlewares.use('/flowcapture-extension.zip', (_req, res, next) => {
-            const zipPath = path.resolve(__dirname, 'dist/flowcapture-extension.zip');
-            if (fs.existsSync(zipPath)) {
-              const data = fs.readFileSync(zipPath);
-              res.statusCode = 200;
-              res.setHeader('Content-Type', 'application/zip');
-              res.setHeader('Content-Length', String(data.length));
-              res.setHeader('Cache-Control', 'no-store');
-              res.setHeader('Content-Disposition', 'attachment; filename="flowcapture-extension.zip"');
-              res.end(data);
-              return;
+          const zipPath = path.resolve(__dirname, 'dist/flowcapture-extension.zip');
+          if (!fs.existsSync(zipPath) && process.env.FLOWCAPTURE_BUILDING !== '1') {
+            void buildExtensionZipOnDemand(__dirname).catch(() => {});
+          }
+
+          server.middlewares.use('/flowcapture-extension.zip', async (_req, res, next) => {
+            try {
+              if (!fs.existsSync(zipPath)) {
+                await buildExtensionZipOnDemand(__dirname);
+              }
+              if (fs.existsSync(zipPath)) {
+                const data = fs.readFileSync(zipPath);
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/zip');
+                res.setHeader('Content-Length', String(data.length));
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('X-Content-Type-Options', 'nosniff');
+                res.setHeader(
+                  'Content-Disposition',
+                  'attachment; filename="flowcapture-extension.zip"'
+                );
+                res.end(data);
+                return;
+              }
+              next();
+            } catch (err) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(
+                JSON.stringify({
+                  error: err instanceof Error ? err.message : 'Failed to package extension.',
+                })
+              );
             }
-            next();
           });
         },
       },
